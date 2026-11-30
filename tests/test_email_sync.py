@@ -469,6 +469,82 @@ def test_pick_with_nothing_open_and_nothing_named():
     assert pick([application(1, "Platform Engineer", lane="rejected")], "no title") == (None, None)
 
 
+# --- requisition numbers ----------------------------------------------------
+
+ORACLE_URL = "https://acme.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/760001/?utm_medium=jobshare"
+
+
+def test_req_numbers_extracts_digit_runs_from_urls():
+    assert email_sync.req_numbers(ORACLE_URL) == ["760001"]
+    assert email_sync.req_numbers("https://acme.com/careers/jobs?gh_jid=8300924") == ["8300924"]
+    # Five digits is a zip code, a UUID has no long digit run, None is fine.
+    assert email_sync.req_numbers("https://acme.com/jobs/12345") == []
+    assert email_sync.req_numbers(
+        "https://jobs.ashbyhq.com/acme/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"
+    ) == []
+    assert email_sync.req_numbers(None) == []
+
+
+def req_application(app_id, title, req, lane="applied", applied_at="2026-09-01"):
+    return {**application(app_id, title, lane, applied_at),
+            "url": f"https://acme.example/job/{req}/"}
+
+
+def test_pick_routes_by_job_number_over_the_newest_open():
+    # Portal mail names no title; the number must beat "newest open".
+    apps = [req_application(1, "Platform Engineer", 760001, applied_at="2026-08-01"),
+            req_application(2, "Payments Engineer", 760002, applied_at="2026-09-05")]
+    chosen, note = pick(apps, "Your job application status (Job number: 760001)")
+    assert chosen["id"] == 1
+    assert note == "job number 760001 names it"
+
+
+def test_pick_job_number_beats_a_named_title():
+    # A reply thread can mention the other role's title; the requisition
+    # number is the company's own pointer, so it wins.
+    apps = [req_application(1, "Platform Engineer", 760001),
+            req_application(2, "Payments Engineer", 760002)]
+    chosen, _ = pick(apps, "re 760002: unlike the Platform Engineer role")
+    assert chosen["id"] == 2
+
+
+def test_pick_job_number_never_matches_inside_a_longer_number():
+    apps = [req_application(1, "Platform Engineer", 760001)]
+    chosen, note = pick(apps, "ref 99760001234")
+    # No req match; falls back to the only open application.
+    assert chosen["id"] == 1 and note is None
+
+
+def test_pick_reads_job_numbers_from_the_quoted_thread():
+    # Title matching deliberately ignores quoted history; the number is
+    # often ONLY there (Mona's Nov 24 reply), so req_text is the full body.
+    apps = [req_application(1, "Platform Engineer", 760001, applied_at="2026-08-01"),
+            req_application(2, "Payments Engineer", 760002, applied_at="2026-09-05")]
+    body = "Thanks for your time.\nOn Mon, someone wrote:\n> about Job number: 760001"
+    chosen, note = email_sync.pick_application(
+        apps, f"RE: Interview\n{email_sync.strip_quoted(body)}",
+        watched=WATCHED, req_text=f"RE: Interview\n{body}",
+    )
+    assert chosen["id"] == 1
+    assert note == "job number 760001 names it"
+
+
+def test_pick_job_number_naming_a_closed_application_returns_it():
+    # route() then drops the mail instead of misfiling it on a neighbour.
+    apps = [req_application(1, "Platform Engineer", 760001, lane="rejected"),
+            req_application(2, "Payments Engineer", 760002)]
+    chosen, _ = pick(apps, "Your job application status (Job number: 760001)")
+    assert chosen["id"] == 1
+
+
+def test_watched_req_tokens_covers_open_lanes_only():
+    apps = [req_application(1, "Platform Engineer", 760001, lane="rejected"),
+            req_application(2, "Payments Engineer", 760002),
+            req_application(3, "Data Engineer", 760002, lane="interviewing"),
+            application(4, "Mobile Engineer")]  # no url at all
+    assert email_sync.watched_req_tokens(apps, WATCHED) == ["760002"]
+
+
 # --- sync over a fake IMAP --------------------------------------------------
 
 class FakeIMAP:
@@ -719,6 +795,33 @@ def test_sync_skips_unwatched_lanes_and_same_lane_suggestions(conn):
     summary = email_sync.sync(conn, {"email": EMAIL_CFG}, imap=imap)
     assert summary["emails_scanned"] == 1
     assert summary["new"] == 0
+
+
+def test_sync_finds_and_routes_portal_mail_by_job_number(conn):
+    # The JPM shape (Nov 28): status mail from a generic Oracle sender,
+    # the company named nowhere From/Subject can see, only the job number
+    # in the subject. The number must be searched for (X-GM-RAW) and must
+    # route the mail past the newest open application to the right one.
+    conn.execute("UPDATE jobs SET url = 'https://acme.example/job/760001/' WHERE id = 10")
+    conn.execute("UPDATE jobs SET url = 'https://acme.example/job/760002/' WHERE id = 11")
+    conn.commit()
+    wanted = app_in_lane(conn, "applied", job_id=10)
+    app_in_lane(conn, "applied", job_id=11)  # newer: the old wrong answer
+    imap = FakeIMAP({"9": raw_email(
+        subject="Your job application status (Job number: 760001)",
+        body="Unfortunately we are not moving forward.",
+        sender="Globex HR <eino.fa.sender@workflow.mail.example.cloud>",
+    )})
+
+    summary = email_sync.sync(conn, {"email": EMAIL_CFG}, imap=imap)
+    assert summary["new"] == 1
+    row = db.fetch_pending_suggestions(conn)[0]
+    assert row["application_id"] == wanted
+    assert row["suggested_lane"] == "rejected"
+    assert "job number 760001 names it" in row["reason"]
+    # Both open applications' numbers were asked of the server, full-text.
+    raw_searches = [args for args in imap.searches if "X-GM-RAW" in args]
+    assert sorted(args[-1] for args in raw_searches) == ['"760001"', '"760002"']
 
 
 def test_sync_without_credentials_raises(conn):

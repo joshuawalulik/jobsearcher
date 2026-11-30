@@ -15,10 +15,16 @@ filed straight into reply history, mail from a person always surfaces,
 and the rest needs a reply marker.
 
 route() says which application it belongs to: never one that didn't
-exist yet when the mail arrived, the one whose title the mail names
+exist yet when the mail arrived, the one whose requisition number (a
+6+ digit run from the job's URL) the mail carries anywhere — subject,
+body or the quoted thread — else the one whose title the mail names
 (across every lane, so mail about a closed application is dropped
 instead of landing on its neighbour), else the newest open one with the
 doubt written into the reason. One email goes to one application, ever.
+Each open application's requisition number is also searched for
+(X-GM-RAW, Gmail full text), because portal mail like "Your job
+application status (Job number: 210781262)" from a generic Oracle or
+Workday sender never spells the company where From/Subject can see it.
 
 Nothing moves a lane automatically: lane mail becomes a *pending
 suggestion* carrying the phrases that decided it, the sentence they were
@@ -401,6 +407,33 @@ def _applied_on(app: dict) -> date:
     return date.fromisoformat((app.get("applied_at") or app["created_at"])[:10])
 
 
+_REQ_TOKEN = re.compile(r"\d{6,}")
+
+
+def req_numbers(url: str | None) -> list[str]:
+    """Requisition-looking tokens in a job posting's URL: runs of 6+
+    digits (Oracle/JPM 210781262, a Greenhouse gh_jid, a SmartRecruiters
+    posting id). Status mail often names only this number, so it both
+    finds and routes mail that never spells the company. Five digits and
+    under stay out — that's a zip code or a street number."""
+    seen: set[str] = set()
+    return [t for t in _REQ_TOKEN.findall(url or "")
+            if not (t in seen or seen.add(t))]
+
+
+def _req_named(apps: list[dict], text: str) -> list[tuple[dict, str]]:
+    """Applications whose requisition number the text carries, with the
+    number that matched (whole-number match, so 210781262 never fires
+    inside 1210781262)."""
+    named = []
+    for app in apps:
+        for tok in req_numbers(app.get("url")):
+            if re.search(rf"(?<!\d){tok}(?!\d)", text):
+                named.append((app, tok))
+                break
+    return named
+
+
 def pick_application(
     apps: list[dict],
     text: str,
@@ -408,20 +441,37 @@ def pick_application(
     watched: set[str],
     received_at: str | None = None,
     grace_days: int = 3,
+    req_text: str | None = None,
 ) -> tuple[dict | None, str | None]:
     """Which of a company's applications (every lane) an email belongs to.
 
     An application that started more than grace_days after the mail
     arrived can't be the subject (the grace covers jobs tracked a little
-    after applying). Of the rest, the longest title the mail names wins,
-    so naming a closed application returns that application for the
-    caller to drop, not its neighbour. Same title twice (a re-application),
-    or no title named: an open application, newest first. Returns (app,
-    note); the note says when that was a guess, and app is None when
+    after applying). Of the rest, a requisition number wins outright: it
+    is the one thing the company's own system prints that names exactly
+    one application, and it is matched against `req_text` (the subject
+    plus the FULL body — a reply often carries the number only in the
+    quoted thread, which title matching deliberately never reads). Then
+    the longest title the mail names wins, so naming a closed
+    application returns that application for the caller to drop, not its
+    neighbour. Same title twice (a re-application), or no title named:
+    an open application, newest first. Returns (app, note); the note
+    says what decided it or when it was a guess, and app is None when
     nothing fits."""
     if received_at:
         cutoff = date.fromisoformat(received_at[:10]) + timedelta(days=grace_days)
         apps = [app for app in apps if _applied_on(app) <= cutoff]
+    by_req = _req_named(apps, _flat(req_text if req_text is not None else text))
+    if by_req:
+        ranked = sorted(
+            by_req, key=lambda pair: (_applied_on(pair[0]), pair[0]["id"]), reverse=True
+        )
+        open_pairs = [pair for pair in ranked if pair[0]["lane"] in watched]
+        app, tok = (open_pairs or ranked)[0]
+        note = f"job number {tok} names it"
+        if len(by_req) > 1:
+            note += f", of {len(by_req)} named"
+        return app, note
     haystack = _flat(text).lower()
     named = [app for app in apps if _flat(app["title"]).lower() in haystack]
     if named:
@@ -448,6 +498,7 @@ def route(msg: dict, decision: dict, apps: list[dict], cfg: dict) -> tuple[dict 
         apps, f"{msg['subject']}\n{strip_quoted(msg['body'])}",
         watched=watched, received_at=msg["received_at"],
         grace_days=cfg.get("application_grace_days", 3),
+        req_text=f"{msg['subject']}\n{msg['body']}",
     )
     if app is None:
         return None, "no open application it could belong to"
@@ -499,6 +550,34 @@ def _search_uids(imap, company: str, since: str) -> list[str]:
     return data[0].decode().split()
 
 
+def watched_req_tokens(apps: list[dict], watched: set[str]) -> list[str]:
+    """The requisition numbers worth searching for: open applications
+    only, since mail about a closed one is dropped by route() anyway."""
+    seen: set[str] = set()
+    tokens = []
+    for app in apps:
+        if app["lane"] not in watched:
+            continue
+        for tok in req_numbers(app.get("url")):
+            if tok not in seen:
+                seen.add(tok)
+                tokens.append(tok)
+    return tokens
+
+
+def _search_uids_raw(imap, query: str, since: str) -> list[str]:
+    """Server-side Gmail full-text search (X-GM-RAW), recent only. The
+    From/Subject search can't see portal mail from a generic sender
+    ("Your job application status (Job number: N)" via Oracle's mail
+    host says the company's name only in the body), but the requisition
+    number is in the subject or body, and Gmail's own search reads
+    both."""
+    status, data = imap.uid("SEARCH", None, "SINCE", since, "X-GM-RAW", f'"{query}"')
+    if status != "OK" or not data or not data[0]:
+        return []
+    return data[0].decode().split()
+
+
 def _fetch_message(imap, uid: str) -> dict | None:
     status, data = imap.uid("FETCH", uid, "(BODY.PEEK[])")
     if status != "OK":
@@ -527,11 +606,16 @@ def _scan(imap, cfg: dict, by_company: dict, seen: set[str], now: datetime):
     """Yield (company, apps, msg, decision) for each unseen matching mail."""
     imap.select(cfg["folder"], readonly=True)
     since = (now - timedelta(days=cfg["lookback_days"])).strftime("%d-%b-%Y")
+    watched = set(cfg["sync_lanes"])
     for _, apps in sorted(by_company.items()):
         company = apps[0]["company"]
         found: set[str] = set()
-        for term in search_terms(company, cfg):
-            for uid in _search_uids(imap, term, since):
+        searches = (
+            [(term, _search_uids) for term in search_terms(company, cfg)]
+            + [(tok, _search_uids_raw) for tok in watched_req_tokens(apps, watched)]
+        )
+        for term, search in searches:
+            for uid in search(imap, term, since):
                 if uid in seen or uid in found:
                     continue
                 found.add(uid)
