@@ -121,6 +121,12 @@ scoring:              # Stage 2 — weighted 0–100 for gate survivors
     - wordpress
     - clearance
   negative_keyword_weight: -10
+  # A negative keyword named only inside a pick-any list ("Java, Python,
+  # Go or C++") isn't a requirement: it's not counted when every mention
+  # shares its sentence with at least min_others of these words.
+  negative_keyword_list_exemption:
+    list_words: [java, python, go, golang, javascript, typescript, "c#", "c++", rust, scala, kotlin, swift, ruby, php]
+    min_others: 3
   must_haves: []              # scored jobs missing any of these get the penalty
   missing_must_have_penalty: -20
   seniority:
@@ -224,6 +230,10 @@ schedule:             # the daily plan on /schedule; adherence is measured again
 workflow:              # local application workflow (/apply + apply_run)
   # Folder that holds per-company application folders under Applications/.
   home: /Users/you/Documents/JobSearch
+
+second_opinion:        # /second-opinion skill: written fit verdicts beside the score
+  batch_size: 10       # jobs read per run when no number is given
+  min_score: 30        # undecided matches below this aren't queued
 
 outreach:             # recruiter and referral contacts (data/jobs.db contacts table)
   follow_up:

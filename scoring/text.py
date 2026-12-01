@@ -34,6 +34,31 @@ def matching_keywords(text: str, keywords: list[str]) -> list[str]:
     return [kw for kw in keywords if contains_keyword(text, kw)]
 
 
+# A sentence ends at a newline, a semicolon, or a full stop followed by
+# whitespace, so the dots inside "Node.js" and ".NET" don't split one.
+_SENTENCE_BREAK = re.compile(r"\.\s|[\n;]")
+
+
+def only_in_keyword_lists(text: str, keyword: str, list_words: list[str], min_others: int) -> bool:
+    """True when every mention of keyword sits in a pick-any list.
+
+    A posting that says "one of Java, Python, Go or C++" isn't asking for
+    C++. A mention counts as listed when its sentence also names at least
+    min_others of list_words (the keyword itself never counts). One
+    mention outside such a list makes the keyword a real hit.
+    """
+    pattern = keyword_pattern(keyword)
+    others = [word for word in list_words if word.casefold() != keyword.casefold()]
+    found = False
+    for sentence in _SENTENCE_BREAK.split(text):
+        if not pattern.search(sentence):
+            continue
+        found = True
+        if sum(contains_keyword(sentence, word) for word in others) < min_others:
+            return False
+    return found
+
+
 # "N+ years ... experience" with at most 60 chars between, not crossing a
 # sentence boundary. Ranges ("2-4 years", "2 to 4 years") capture their
 # lower bound; decimals ("1.5+ years") are read whole, with a lookbehind

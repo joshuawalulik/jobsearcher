@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     gate_reason     TEXT,
     dismissed       INTEGER NOT NULL DEFAULT 0,
     dismissed_at    TEXT,
+    -- Second opinion on fit: shown beside the score, never read by ranking.
+    fit_verdict     TEXT,
+    fit_note        TEXT,
+    fit_at          TEXT,
     UNIQUE (company_id, external_id)
 );
 
@@ -308,6 +312,9 @@ def init_db(conn: sqlite3.Connection) -> None:
     job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
     if "dismissed_at" not in job_columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN dismissed_at TEXT")
+    for col in ("fit_verdict", "fit_note", "fit_at"):
+        if col not in job_columns:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} TEXT")
     sugg_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(email_suggestions)")
     }
@@ -590,7 +597,8 @@ def fetch_matches(
                -- one application per job), so the feed pill can mirror the
                -- tracker board.
                (SELECT a.lane FROM applications a WHERE a.job_id = j.id)
-                   AS tracked
+                   AS tracked,
+               j.fit_verdict
         FROM jobs j JOIN companies c ON c.id = j.company_id
         """ + _MATCH_WHERE  # nosec B608: constant clauses; values are bound
     params: list = []
@@ -616,12 +624,47 @@ def fetch_job_detail(conn: sqlite3.Connection, job_id: int) -> sqlite3.Row | Non
         SELECT j.id, j.title, j.location, j.url, j.posted_at, j.score,
                j.score_breakdown, j.description, c.name AS company,
                (SELECT a.lane FROM applications a WHERE a.job_id = j.id)
-                   AS tracked
+                   AS tracked,
+               j.fit_verdict, j.fit_note, j.fit_at
         FROM jobs j JOIN companies c ON c.id = j.company_id
         WHERE j.id = ?
         """,
         (job_id,),
     ).fetchone()
+
+
+# Second opinions: a verdict and a written reason on one job's fit, read
+# from the full description against the resume bank. They sit beside the
+# score for the user to weigh and are never an input to gates, scoring or
+# the feed's order.
+FIT_VERDICTS = ("apply", "caveats", "skip")
+
+
+def save_fit_note(conn: sqlite3.Connection, job_id: int, verdict: str, note: str) -> bool:
+    """Store (or replace) a job's second opinion. False if no such job."""
+    if verdict not in FIT_VERDICTS:
+        raise ValueError(f"verdict must be one of {', '.join(FIT_VERDICTS)}, got {verdict!r}")
+    note = note.strip()
+    if not note:
+        raise ValueError("a second opinion needs its reason written down")
+    cur = conn.execute(
+        "UPDATE jobs SET fit_verdict = ?, fit_note = ?, fit_at = datetime('now') WHERE id = ?",
+        (verdict, note, job_id),
+    )
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def fetch_fit_queue(
+    conn: sqlite3.Connection, limit: int, min_score: float = 0
+) -> list[sqlite3.Row]:
+    """Best-scored undecided feed jobs that have no second opinion yet."""
+    sql = """
+        SELECT j.id, j.title, j.location, j.url, j.score, c.name AS company
+        FROM jobs j JOIN companies c ON c.id = j.company_id
+        """ + _MATCH_WHERE + _MATCH_UNDECIDED  # nosec B608: constant clauses; values are bound
+    sql += " AND j.fit_verdict IS NULL AND j.score >= ? ORDER BY j.score DESC, j.id LIMIT ?"
+    return conn.execute(sql, (min_score, limit)).fetchall()
 
 
 def get_state(conn: sqlite3.Connection, key: str) -> str | None:

@@ -19,6 +19,13 @@
     {% if job.url | http_url %}<a href="{{ job.url | http_url }}" target="_blank" rel="noopener">Posting <svg class="i" aria-hidden="true"><use href="#out"/></svg></a>{% endif %}
   </div>
 </div>
+{% if job.fit_verdict %}
+<section class="p-sec fit">
+  <h3>Second opinion <span class="pill fit-{{ job.fit_verdict }}">{{ job.fit_verdict | fit_label }}</span></h3>
+  <div class="fit-note">{{ job.fit_note }}</div>
+  <p class="hint">Written {{ job.fit_at | short_date }} from the full description. It doesn't change the score or the order.</p>
+</section>
+{% endif %}
 {% if job.breakdown %}
 <section class="p-sec breakdown">
   <h3>Why ranked here</h3>
