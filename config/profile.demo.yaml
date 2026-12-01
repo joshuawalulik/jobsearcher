@@ -259,9 +259,10 @@ workflow:              # local application workflow (/apply + apply_run)
 
 outreach:             # recruiter and referral contacts (data/jobs.db contacts table)
   follow_up:
-    # Weekdays after the first message, both counted from date_contacted.
+    # Weekdays until the next touch, counted from the latest outbound
+    # message: first before follow-up 1, second between follow-up 1 and 2.
     first_business_days: 5
-    second_business_days: 12
+    second_business_days: 7
   weekly_targets:       # shown as progress, never enforced
     agency_first_touches: 5
     company_recruiter_emails_min: 5
