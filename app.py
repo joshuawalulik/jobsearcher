@@ -385,6 +385,10 @@ def short_date(value: str | None) -> str:
 
 templates.env.filters["short_date"] = short_date
 
+# How a second opinion's verdict reads on a pill (db.FIT_VERDICTS).
+_FIT_LABELS = {"apply": "Apply", "caveats": "Apply with caveats", "skip": "Skip"}
+templates.env.filters["fit_label"] = lambda verdict: _FIT_LABELS.get(verdict, verdict)
+
 
 def _utc(stamp: str) -> datetime:
     return datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)

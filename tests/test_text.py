@@ -2,7 +2,12 @@
 
 import pytest
 
-from scoring.text import contains_keyword, matching_keywords, required_experience_years
+from scoring.text import (
+    contains_keyword,
+    matching_keywords,
+    only_in_keyword_lists,
+    required_experience_years,
+)
 
 
 @pytest.mark.parametrize(
@@ -180,3 +185,29 @@ def test_the_fallback_never_overrides_a_stated_bar():
 def test_required_experience_years_integral_results_are_ints():
     result = required_experience_years("5+ years of experience")
     assert isinstance(result, int)  # stored reasons should read "5", not "5.0"
+
+
+LANGUAGES = ["java", "python", "go", "javascript", "typescript", "c#", "c++"]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # A pick-any list: three other languages share the sentence.
+        ("Experience in one of Java, Python, Go or C++.", True),
+        ("Languages like JavaScript, TypeScript, Python, C++ or C#", True),
+        # A real requirement: nothing else, or too few others, beside it.
+        ("Modern C++ codebase with strict latency targets.", False),
+        ("We write C++ and Python.", False),
+        # One mention in a list and one outside it is still a real hit.
+        ("Java, Python, Go or C++ welcome. You will own our C++ trading engine.", False),
+        # Dots inside Node.js and .NET don't end the sentence.
+        ("We use Node.js, Java, Python, Go and C++ across teams.", True),
+        # Lists split across lines are separate sentences.
+        ("Java, Python, Go\nC++ required", False),
+        # Never mentioned at all.
+        ("Java, Python and Go.", False),
+    ],
+)
+def test_only_in_keyword_lists(text, expected):
+    assert only_in_keyword_lists(text, "c++", LANGUAGES, 3) is expected

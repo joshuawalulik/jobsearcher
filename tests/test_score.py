@@ -295,3 +295,27 @@ def test_startup_fluff_at_big_companies_not_penalized(cfg):
     real = job(description="We are an early-stage, seed stage company. Series A closed. " * 8)
     hits = [c for c in score_job(real, cfg).components if c["category"] == "negative"]
     assert len(hits) == 3  # early stage, seed stage, series a
+
+
+def test_negative_keyword_in_a_language_list_is_not_counted(cfg):
+    cfg["negative_keyword_list_exemption"] = {
+        "list_words": ["java", "python", "go", "typescript", "c++"],
+        "min_others": 3,
+    }
+    listed = "Proficiency in one of Java, Python, Go or C++. " + "x" * 400
+    result = score_job(job(description=listed), cfg)
+    points = {c["reason"]: c["points"] for c in result.components}
+    assert points["negative keyword 'c++' not counted: only named in a list of options"] == 0
+    assert "negative keyword 'c++'" not in points
+
+    required = "You will maintain our C++ pricing engine. " + "x" * 400
+    result = score_job(job(description=required), cfg)
+    points = {c["reason"]: c["points"] for c in result.components}
+    assert points["negative keyword 'c++'"] == -10
+
+
+def test_negative_keyword_list_rule_is_off_without_config(cfg):
+    listed = "Proficiency in one of Java, Python, Go or C++. " + "x" * 400
+    result = score_job(job(description=listed), cfg)
+    points = {c["reason"]: c["points"] for c in result.components}
+    assert points["negative keyword 'c++'"] == -10

@@ -9,7 +9,12 @@ randomness, no clock.
 import re
 from dataclasses import dataclass
 
-from scoring.text import contains_keyword, matching_keywords, required_experience_years
+from scoring.text import (
+    contains_keyword,
+    matching_keywords,
+    only_in_keyword_lists,
+    required_experience_years,
+)
 
 # Title markers, the fallback when the description states no years bar;
 # checked in order, first hit wins. Staff/principal/intern titles are
@@ -135,7 +140,16 @@ def score_job(job: dict, scoring_cfg: dict) -> ScoreResult:
         weight = scoring_cfg[f"{class_name}_keyword_weight"]
         for kw in matched:
             add(f"{class_name} keyword '{kw}'", weight, class_name)
+    # A negative keyword named only inside a pick-any list of languages
+    # ("Java, Python, Go or C++") isn't a requirement. Absent config
+    # section leaves the rule off, like the experience penalty below.
+    list_cfg = scoring_cfg.get("negative_keyword_list_exemption")
     for kw in matching_keywords(text, scoring_cfg["negative_keywords"]):
+        if list_cfg and only_in_keyword_lists(
+            text, kw, list_cfg["list_words"], list_cfg["min_others"]
+        ):
+            add(f"negative keyword '{kw}' not counted: only named in a list of options", 0, "negative")
+            continue
         add(f"negative keyword '{kw}'", scoring_cfg["negative_keyword_weight"], "negative")
     for kw in scoring_cfg["must_haves"] or []:
         if not contains_keyword(text, kw):
