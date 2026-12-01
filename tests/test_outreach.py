@@ -15,7 +15,7 @@ CFG = {
         "alumni": {"subject": "Fellow alum", "body": "Hi {first}, how is {company}?"},
         "follow_up": {"subject": "", "body": "Hi {first}. {new_detail} Thanks!"},
     },
-    "follow_up": {"first_business_days": 5, "second_business_days": 12},
+    "follow_up": {"first_business_days": 5, "second_business_days": 7},
     "weekly_targets": {
         "agency_first_touches": 5,
         "company_recruiter_emails_min": 5,
@@ -62,6 +62,7 @@ def contact(**overrides):
         "standing_referral": 0,
         "location": None,
         "new_message": None,
+        "last_outbound": None,
         **overrides,
     }
 
@@ -124,7 +125,7 @@ def test_add_business_days(start, days, expected):
     "status, expected",
     [
         ("Sent", date(2026, 3, 9)),
-        ("Follow-up 1 sent", date(2026, 3, 18)),
+        ("Follow-up 1 sent", date(2026, 3, 11)),
         ("Follow-up 2 sent", None),
         ("Replied", None),
         ("Call scheduled", None),
@@ -143,6 +144,21 @@ def test_no_follow_up_without_a_contact_date():
     assert outreach.follow_up_due(contact(status="Sent"), CFG) is None
 
 
+def test_follow_up_counts_from_the_latest_outbound_message():
+    # Follow-up 1 went out three weeks after the first touch: the next due
+    # date follows the send, it doesn't sit in the past.
+    row = contact(status="Follow-up 1 sent", date_contacted="2026-03-02",
+                  last_outbound="2026-03-23")
+    assert outreach.follow_up_due(row, CFG) == date(2026, 4, 1)
+
+
+def test_follow_up_falls_back_to_date_contacted_without_the_key():
+    # A mapping built without last_outbound (older callers) still gets a date.
+    row = contact(status="Sent", date_contacted="2026-03-02")
+    del row["last_outbound"]
+    assert outreach.follow_up_due(row, CFG) == date(2026, 3, 9)
+
+
 def test_attention_on_the_due_date_but_not_before():
     row = contact(status="Sent", date_contacted="2026-03-02")
     assert outreach.attention_reason(row, "2026-03-06", CFG) is None
@@ -153,8 +169,17 @@ def test_attention_on_the_due_date_but_not_before():
 
 
 def test_attention_prompts_cold_after_second_follow_up():
+    # The final follow-up gets the full reply window before the Cold prompt.
     row = contact(status="Follow-up 2 sent", date_contacted="2026-03-02")
-    assert "mark Cold" in outreach.attention_reason(row, "2026-03-03", CFG)
+    assert outreach.attention_reason(row, "2026-03-03", CFG) is None
+    assert "mark Cold" in outreach.attention_reason(row, "2026-03-11", CFG)
+
+
+def test_cold_prompt_waits_out_a_late_final_follow_up():
+    row = contact(status="Follow-up 2 sent", date_contacted="2026-03-02",
+                  last_outbound="2026-03-23")
+    assert outreach.attention_reason(row, "2026-03-25", CFG) is None
+    assert "mark Cold" in outreach.attention_reason(row, "2026-04-01", CFG)
 
 
 def test_attention_for_reply_without_next_step():

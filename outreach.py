@@ -101,8 +101,12 @@ def add_business_days(start: str | date, days: int) -> date:
 def follow_up_due(contact: Mapping, cfg: Mapping) -> date | None:
     """When the next follow-up is due, or None if none is.
 
-    Both follow-ups count from the first message, not the previous follow-up.
-    Mentors have no clock: bumping a thread is for cold outreach.
+    The clock runs from the latest outbound message (last_outbound, which
+    db.fetch_contacts and db.get_contact compute from the interaction log),
+    so logging a follow-up pushes the next touch out instead of leaving the
+    due date in the past. date_contacted is the fallback for a mapping with
+    no last_outbound. Mentors have no clock: bumping a thread is for cold
+    outreach.
     """
     if not contact["date_contacted"] or contact["track"] == "mentor":
         return None
@@ -113,7 +117,14 @@ def follow_up_due(contact: Mapping, cfg: Mapping) -> date | None:
     }.get(contact["status"])
     if days is None:
         return None
-    return add_business_days(contact["date_contacted"], days)
+    return add_business_days(_clock_base(contact), days)
+
+
+def _clock_base(contact: Mapping) -> str:
+    """The date the follow-up clock counts from: the latest outbound message,
+    or date_contacted for a mapping with no last_outbound."""
+    last_out = contact["last_outbound"] if "last_outbound" in contact.keys() else None
+    return last_out or contact["date_contacted"]
 
 
 def attention_reason(contact: Mapping, as_of: str | date, cfg: Mapping) -> str | None:
@@ -125,7 +136,13 @@ def attention_reason(contact: Mapping, as_of: str | date, cfg: Mapping) -> str |
         label = "First" if contact["status"] == "Sent" else "Second"
         return f"{label} follow-up due {due.isoformat()}"
     if contact["status"] == "Follow-up 2 sent":
-        return "No reply after two follow-ups: mark Cold"
+        # The final follow-up gets the same reply window before the Cold
+        # prompt, so it doesn't appear the day the mail goes out.
+        window = cfg["follow_up"]["second_business_days"]
+        base = _clock_base(contact)
+        if not base or add_business_days(base, window) <= _to_date(as_of):
+            return "No reply after two follow-ups: mark Cold"
+        return None
     if contact["status"] == "Replied" and not (contact["next_step"] or "").strip():
         return "Replied with no next step: respond within 24 hours"
     return None

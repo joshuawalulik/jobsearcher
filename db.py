@@ -1163,9 +1163,19 @@ def insert_contact(conn: sqlite3.Connection, **fields) -> int:
     return cur.lastrowid
 
 
+# Contact rows carry the date of the latest outbound interaction, which is
+# what the follow-up clock (outreach.follow_up_due) counts from.
+_CONTACT_ROW = (
+    "contacts.*, (SELECT max(date) FROM interactions"
+    " WHERE contact_id = contacts.id AND direction = 'out') AS last_outbound"
+)
+
+
 def get_contact(conn: sqlite3.Connection, contact_id: int) -> sqlite3.Row | None:
     return conn.execute(
-        "SELECT * FROM contacts WHERE id = ? AND removed_at IS NULL", (contact_id,)
+        f"SELECT {_CONTACT_ROW} FROM contacts"  # nosec B608: _CONTACT_ROW is a constant
+        " WHERE id = ? AND removed_at IS NULL",
+        (contact_id,),
     ).fetchone()
 
 
@@ -1176,7 +1186,7 @@ def fetch_contacts(
     must recognize removed people so it doesn't add them back."""
     where = "" if include_removed else "WHERE removed_at IS NULL"
     return conn.execute(
-        f"SELECT * FROM contacts {where} ORDER BY id"  # nosec B608: where is one of two constants
+        f"SELECT {_CONTACT_ROW} FROM contacts {where} ORDER BY id"  # nosec B608: constants only
     ).fetchall()
 
 

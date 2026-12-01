@@ -101,7 +101,7 @@ def test_save_application_note_rejects_empty(test_db):
 
 OUTREACH_CFG = {
     "default_ask": "Who handles engineering hiring?",
-    "follow_up": {"first_business_days": 5, "second_business_days": 12},
+    "follow_up": {"first_business_days": 5, "second_business_days": 7},
     "weekly_targets": {
         "agency_first_touches": 5,
         "company_recruiter_emails_min": 5,
