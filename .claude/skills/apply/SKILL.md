@@ -36,6 +36,14 @@ explicitly asks** ("top 5", "do all of them", or named jobs).
 - Otherwise → `.venv/bin/python -m apply_run list 5`, show the short
   numbered list (company, title, score) and wait for the pick.
 
+**Confirm each posting is live before staging it.** A feed job can die
+inside the delisted gate's window and still rank (a real run wasted a
+full build on a role pulled three days earlier), and manual cards never
+delist on their own. Hit the posting's board API (or the apply URL) and
+stop with the dead-link finding instead of building; for an identical
+repost of an already-built role, reuse the rendered version rather than
+rebuilding.
+
 ```bash
 .venv/bin/python -m apply_run start <job_ids>
 ```
