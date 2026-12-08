@@ -85,6 +85,19 @@ def _clearance_reason(text: str, clearance_keywords: list[str]) -> str | None:
     return f"clearance: posting mentions {listed}"
 
 
+def _snoozed_company_reason(company: str | None, snoozed: list[str]) -> str | None:
+    """Reject postings from snoozed companies (mid-interview or off-limits).
+
+    Case-insensitive exact match on the company name. An empty or missing
+    list disables the gate; un-snoozing is deleting the name and rescoring.
+    """
+    if not snoozed or not company:
+        return None
+    if company.lower() in {name.lower() for name in snoozed}:
+        return f"company snoozed: {company}"
+    return None
+
+
 def _experience_reason(description: str, max_years: int | None) -> str | None:
     """Reject postings demanding more experience than max_years. Absent or
     zero config disables the gate; a description with no years demand passes."""
@@ -148,6 +161,9 @@ def check_gates(job: dict, gates_cfg: dict, *, now: datetime) -> GateResult:
             _location_reason(location, gates_cfg["allowed_locations"] or []),
             _work_type_reason(location, gates_cfg["work_type"]),
             _clearance_reason(f"{title}\n{description}", gates_cfg["clearance_keywords"]),
+            _snoozed_company_reason(
+                job.get("company"), gates_cfg.get("snoozed_companies") or []
+            ),
             _age_reason(job.get("posted_at"), gates_cfg.get("max_posting_age_days"), now),
             _experience_reason(description, gates_cfg.get("max_required_experience_years")),
             _delisted_reason(

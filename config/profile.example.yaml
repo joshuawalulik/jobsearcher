@@ -90,6 +90,7 @@ gates:                # Stage 1 — drop, don't score
   # Drop postings whose description demands more years of experience
   # than this ("8+ years ... experience"). 0 disables the gate.
   max_required_experience_years: 6
+  snoozed_companies: []  # exact company names to hide from Matches (mid-interview or off-limits); empty = off
 
 scoring:              # Stage 2 — weighted 0–100 for gate survivors
   target_titles:

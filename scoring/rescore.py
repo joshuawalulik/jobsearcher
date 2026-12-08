@@ -34,6 +34,7 @@ def rescore_all(conn, profile: dict, *, now: datetime) -> dict:
     jobs = conn.execute(
         """
         SELECT j.id, j.title, j.location, j.description, j.posted_at, j.last_seen,
+               c.name AS company,
                c.ats_type = 'manual' AS is_manual,
                c.ats_type AS company_ats, c.slug AS company_slug,
                EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)

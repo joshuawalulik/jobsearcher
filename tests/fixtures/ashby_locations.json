@@ -1,0 +1,112 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "aaaa1111-0000-4000-8000-000000000001",
+      "title": "Software Engineer",
+      "department": "Engineering",
+      "location": "Acme HQ",
+      "secondaryLocations": [],
+      "address": {
+        "postalAddress": {
+          "postalCode": "10018",
+          "addressRegion": "New York",
+          "streetAddress": "575 8th Ave",
+          "addressCountry": "United States",
+          "addressLocality": "New York"
+        }
+      },
+      "publishedAt": "2026-11-01T12:00:00.000Z",
+      "isListed": true,
+      "jobUrl": "https://jobs.ashbyhq.com/acme/aaaa1111-0000-4000-8000-000000000001",
+      "descriptionPlain": "Label names the office, address says the city."
+    },
+    {
+      "id": "aaaa1111-0000-4000-8000-000000000002",
+      "title": "Software Engineer, AI Connections",
+      "department": "Engineering",
+      "location": "San Francisco, California",
+      "secondaryLocations": [
+        {
+          "location": "New York, New York",
+          "address": {
+            "postalAddress": {
+              "addressRegion": "New York",
+              "addressCountry": "United States",
+              "addressLocality": "New York"
+            }
+          }
+        }
+      ],
+      "address": {
+        "postalAddress": {
+          "addressRegion": "California",
+          "addressCountry": "United States",
+          "addressLocality": "San Francisco"
+        }
+      },
+      "publishedAt": "2026-11-02T12:00:00.000Z",
+      "isListed": true,
+      "jobUrl": "https://jobs.ashbyhq.com/acme/aaaa1111-0000-4000-8000-000000000002",
+      "descriptionPlain": "Primary elsewhere, New York only a secondary location."
+    },
+    {
+      "id": "aaaa1111-0000-4000-8000-000000000003",
+      "title": "Backend Engineer",
+      "department": "Engineering",
+      "location": "New York, New York",
+      "secondaryLocations": [],
+      "address": {
+        "postalAddress": {
+          "addressRegion": "New York",
+          "addressCountry": "United States",
+          "addressLocality": "New York"
+        }
+      },
+      "publishedAt": "2026-11-03T12:00:00.000Z",
+      "isListed": true,
+      "jobUrl": "https://jobs.ashbyhq.com/acme/aaaa1111-0000-4000-8000-000000000003",
+      "descriptionPlain": "Ordinary single-location posting; address adds nothing."
+    },
+    {
+      "id": "aaaa1111-0000-4000-8000-000000000004",
+      "title": "Platform Engineer",
+      "department": "Engineering",
+      "location": "New York, New York",
+      "secondaryLocations": [
+        {
+          "location": "new york, new york"
+        }
+      ],
+      "address": {
+        "postalAddress": {
+          "addressRegion": "New York",
+          "addressCountry": "United States",
+          "addressLocality": "New York"
+        }
+      },
+      "publishedAt": "2026-11-04T12:00:00.000Z",
+      "isListed": true,
+      "jobUrl": "https://jobs.ashbyhq.com/acme/aaaa1111-0000-4000-8000-000000000004",
+      "descriptionPlain": "Duplicate secondary and address must not repeat in the label."
+    },
+    {
+      "id": "aaaa1111-0000-4000-8000-000000000005",
+      "title": "Support Engineer",
+      "department": "Engineering",
+      "location": "JP-Tokyo",
+      "secondaryLocations": [],
+      "address": {
+        "postalAddress": {
+          "addressRegion": "Tokyo",
+          "addressCountry": "Japan",
+          "addressLocality": "Chuo-ku"
+        }
+      },
+      "publishedAt": "2026-11-05T12:00:00.000Z",
+      "isListed": true,
+      "jobUrl": "https://jobs.ashbyhq.com/acme/aaaa1111-0000-4000-8000-000000000005",
+      "descriptionPlain": "Region already named in the label; address adds only a ward."
+    }
+  ]
+}
