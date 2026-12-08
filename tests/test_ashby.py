@@ -8,10 +8,15 @@ import pytest
 from scrapers import ashby, common
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ashby_board.json"
+LOCATIONS_FIXTURE = Path(__file__).parent / "fixtures" / "ashby_locations.json"
 
 
 def load_fixture():
     return json.loads(FIXTURE.read_text())
+
+
+def load_locations_fixture():
+    return json.loads(LOCATIONS_FIXTURE.read_text())
 
 
 def test_normalize_full_posting():
@@ -51,3 +56,49 @@ def test_normalize_drops_unlisted_posting():
 def test_normalize_rejects_error_shaped_payload():
     with pytest.raises(common.FetchError):
         ashby.normalize({"errors": ["board not found"]})
+
+
+# --- location composition (label + secondaryLocations + address fallback) ---
+
+
+def locations_by_title():
+    jobs = ashby.normalize(load_locations_fixture())
+    return {job["title"]: job["location"] for job in jobs}
+
+
+def test_location_address_fallback_when_label_hides_the_city():
+    # Acme case: every job labeled "Acme HQ", address says New York.
+    locations = locations_by_title()
+    assert locations["Software Engineer"] == "Acme HQ (New York, New York)"
+    assert "New York" in locations["Software Engineer"]
+
+
+def test_location_includes_secondary_locations():
+    # Secondary-location case: primary San Francisco, New York only secondary.
+    locations = locations_by_title()
+    assert locations["Software Engineer, AI Connections"] == (
+        "San Francisco, California; New York, New York"
+    )
+
+
+def test_location_ordinary_posting_unchanged():
+    # Address locality already in the label: string is exactly the old one.
+    locations = locations_by_title()
+    assert locations["Backend Engineer"] == "New York, New York"
+
+
+def test_location_dedupes_case_insensitively():
+    # A duplicate secondary (case differs) and a matching address add nothing.
+    locations = locations_by_title()
+    assert locations["Platform Engineer"] == "New York, New York"
+
+
+def test_location_skips_address_when_region_already_in_label():
+    # "JP-Tokyo" already names the region; the ward-level locality adds nothing.
+    locations = locations_by_title()
+    assert locations["Support Engineer"] == "JP-Tokyo"
+
+
+def test_location_absent_everywhere_stays_none():
+    jobs = ashby.normalize(load_fixture())
+    assert jobs[1]["location"] is None  # Data Engineer: no location fields at all

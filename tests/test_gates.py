@@ -129,6 +129,42 @@ def test_reject_conflicts_false_disables_gate(gates_cfg):
     assert check_gates(job(location="New York, NY (Hybrid)"), gates_cfg, now=NOW).passed
 
 
+# --- snoozed companies ------------------------------------------------------
+
+def test_snoozed_company_rejects_with_reason(gates_cfg):
+    gates_cfg["snoozed_companies"] = ["Globex", "Acme", "Initech"]
+    result = check_gates(job(company="Acme"), gates_cfg, now=NOW)
+    assert not result.passed
+    assert result.reasons == ["company snoozed: Acme"]
+
+
+def test_snoozed_company_match_is_case_insensitive(gates_cfg):
+    gates_cfg["snoozed_companies"] = ["Globex"]
+    result = check_gates(job(company="GLOBEX"), gates_cfg, now=NOW)
+    assert not result.passed
+    assert result.reasons == ["company snoozed: GLOBEX"]
+
+
+def test_snoozed_match_is_exact_not_substring(gates_cfg):
+    # "Acme" must not snooze "Acme Health" — exact name only.
+    gates_cfg["snoozed_companies"] = ["Acme"]
+    assert check_gates(job(company="Acme Health"), gates_cfg, now=NOW).passed
+
+
+def test_non_listed_company_passes(gates_cfg):
+    gates_cfg["snoozed_companies"] = ["Globex"]
+    assert check_gates(job(company="Acme"), gates_cfg, now=NOW).passed
+
+
+def test_snooze_gate_off_when_list_empty_or_absent(gates_cfg):
+    snoozed = job(company="Globex")
+    assert check_gates(snoozed, gates_cfg, now=NOW).passed  # key absent
+    gates_cfg["snoozed_companies"] = []
+    assert check_gates(snoozed, gates_cfg, now=NOW).passed  # disabled
+    gates_cfg["snoozed_companies"] = ["Globex"]
+    assert check_gates(job(), gates_cfg, now=NOW).passed  # no company to check
+
+
 # --- clearance --------------------------------------------------------------
 
 def test_clearance_in_description_rejects(gates_cfg):

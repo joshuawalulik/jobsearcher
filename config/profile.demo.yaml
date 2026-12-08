@@ -125,6 +125,9 @@ gates:                # Stage 1 — drop, don't score
   # Drop postings whose description demands more years of experience
   # than this ("8+ years ... experience"). 0 disables the gate.
   max_required_experience_years: 6
+  # Companies whose postings are gate-rejected (snoozed). Empty = off;
+  # the demo seed keeps every invented company visible.
+  snoozed_companies: []
 
 scoring:              # Stage 2 — weighted 0–100 for gate survivors
   target_titles:
