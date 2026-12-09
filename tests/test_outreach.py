@@ -182,6 +182,46 @@ def test_cold_prompt_waits_out_a_late_final_follow_up():
     assert "mark Cold" in outreach.attention_reason(row, "2026-04-01", CFG)
 
 
+SNOOZE_CFG = {**CFG, "snoozed_companies": ["ACME Holdings"]}
+
+
+def test_snoozed_company_matches_through_aliases_and_case():
+    # The list entry and the contact row can spell the name differently.
+    assert outreach.snoozed_company("Acme Corp", SNOOZE_CFG) == "ACME Holdings"
+    assert outreach.snoozed_company("acme", SNOOZE_CFG) == "ACME Holdings"
+    assert outreach.snoozed_company("Globex", SNOOZE_CFG) is None
+    assert outreach.snoozed_company("Acme Corp", CFG) is None  # no list = off
+    assert outreach.snoozed_company(None, SNOOZE_CFG) is None
+
+
+def test_snooze_pauses_follow_up_and_cold_prompts():
+    due = contact(status="Sent", date_contacted="2026-03-02")
+    assert "First follow-up" in outreach.attention_reason(due, "2026-03-09", CFG)
+    assert outreach.attention_reason(due, "2026-03-09", SNOOZE_CFG) is None
+    cold = contact(status="Follow-up 2 sent", date_contacted="2026-03-02")
+    assert "mark Cold" in outreach.attention_reason(cold, "2026-03-11", CFG)
+    assert outreach.attention_reason(cold, "2026-03-11", SNOOZE_CFG) is None
+
+
+def test_snooze_keeps_inbound_reasons():
+    # A new message and an unanswered reply surface even at a snoozed company.
+    flagged = contact(status="Sent", date_contacted="2026-03-02",
+                      new_message="2026-03-08")
+    assert "New message" in outreach.attention_reason(flagged, "2026-03-09", SNOOZE_CFG)
+    replied = contact(status="Replied")
+    assert "24 hours" in outreach.attention_reason(replied, "2026-03-03", SNOOZE_CFG)
+
+
+def test_summary_carries_the_snooze_but_keeps_the_clock():
+    row = contact(status="Sent", date_contacted="2026-03-02")
+    summary = outreach.contact_summary(row, "2026-03-09", SNOOZE_CFG)
+    assert summary["snoozed"] == "ACME Holdings"
+    assert summary["needs_action"] is None
+    # The clock keeps running underneath, so un-snoozing resumes it.
+    assert summary["follow_up_due"] == "2026-03-09"
+    assert outreach.contact_summary(row, "2026-03-09", CFG)["snoozed"] is None
+
+
 def test_attention_for_reply_without_next_step():
     assert "24 hours" in outreach.attention_reason(
         contact(status="Replied"), "2026-03-03", CFG

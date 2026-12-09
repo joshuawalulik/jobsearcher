@@ -96,7 +96,7 @@
         <td>{{ c.priority or '—' }}</td>
         <td>{{ c.status }}</td>
         <td class="wrap">{{ c.next_step or '—' }}</td>
-        <td {% if c.needs_action and c.follow_up_due %}class="contact-due"{% endif %}>{{ (c.follow_up_due | short_date) or '—' }}</td>
+        <td {% if c.needs_action and c.follow_up_due %}class="contact-due"{% endif %}>{% if c.snoozed %}Snoozed{% else %}{{ (c.follow_up_due | short_date) or '—' }}{% endif %}</td>
         <td>{{ (c.last_reply | short_date) or '—' }}</td>
         {% endif %}
       </tr>
