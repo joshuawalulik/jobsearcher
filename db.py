@@ -264,7 +264,7 @@ def fetch_open_application_companies(conn) -> list[str]:
             FROM applications a
             JOIN jobs j ON j.id = a.job_id
             JOIN companies c ON c.id = j.company_id
-            WHERE a.lane IN ({marks})""",
+            WHERE a.lane IN ({marks})""",  # nosec B608: only ? marks are interpolated; lanes are bound
         OPEN_LANES,
     ).fetchall()
     return [row["name"] for row in rows]
