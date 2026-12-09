@@ -87,6 +87,17 @@ def same_company(a: str | None, b: str | None, cfg: Mapping) -> bool:
     return bool(key) and key == company_key(b, cfg)
 
 
+def open_company_keys(names, cfg: Mapping) -> set[str]:
+    """Comparable keys for the companies that have an open application.
+
+    Built from db.fetch_open_application_companies and passed into
+    attention_reason / follow_ups_due / contact_summary, so outreach
+    stays pure. Keys go through company_key, so a contact row and the
+    tracker can spell the company differently.
+    """
+    return {key for name in names if (key := company_key(name, cfg))}
+
+
 def snoozed_company(company: str | None, cfg: Mapping) -> str | None:
     """The snoozed_companies entry this company matches, or None.
 
@@ -142,8 +153,20 @@ def _clock_base(contact: Mapping) -> str:
     return last_out or contact["date_contacted"]
 
 
-def attention_reason(contact: Mapping, as_of: str | date, cfg: Mapping) -> str | None:
-    """Why this contact needs action on as_of, or None."""
+def attention_reason(
+    contact: Mapping,
+    as_of: str | date,
+    cfg: Mapping,
+    open_companies: set[str] | None = None,
+) -> str | None:
+    """Why this contact needs action on as_of, or None.
+
+    open_companies (from open_company_keys) marks which companies still
+    have an application in play. A company recruiter's follow-up coming
+    due after the application closed gets the decision spelled out
+    instead of a misleading "follow-up due"; None means the caller
+    didn't look, so the plain wording stands.
+    """
     if contact["new_message"]:
         return f"New message {contact['new_message']}: read it and decide what's next"
     if contact["status"] == "Replied" and not (contact["next_step"] or "").strip():
@@ -154,6 +177,15 @@ def attention_reason(contact: Mapping, as_of: str | date, cfg: Mapping) -> str |
         return None
     due = follow_up_due(contact, cfg)
     if due is not None and due <= _to_date(as_of):
+        if (
+            open_companies is not None
+            and contact["track"] == "company_recruiter"
+            and company_key(contact["company"], cfg) not in open_companies
+        ):
+            return (
+                f"Follow-up due, but no open application at "
+                f"{contact['company']}: send a keep-in-mind note or mark Cold"
+            )
         label = "First" if contact["status"] == "Sent" else "Second"
         return f"{label} follow-up due {due.isoformat()}"
     if contact["status"] == "Follow-up 2 sent":
@@ -168,7 +200,10 @@ def attention_reason(contact: Mapping, as_of: str | date, cfg: Mapping) -> str |
 
 
 def follow_ups_due(
-    contacts: list[Mapping], as_of: str | date, cfg: Mapping
+    contacts: list[Mapping],
+    as_of: str | date,
+    cfg: Mapping,
+    open_companies: set[str] | None = None,
 ) -> list[tuple[Mapping, str]]:
     """(contact, reason) for everything needing action, oldest due date first.
 
@@ -177,7 +212,7 @@ def follow_ups_due(
     """
     items = []
     for contact in contacts:
-        reason = attention_reason(contact, as_of, cfg)
+        reason = attention_reason(contact, as_of, cfg, open_companies)
         if reason:
             due = follow_up_due(contact, cfg)
             items.append((due or date.min, contact["id"], contact, reason))
@@ -511,7 +546,12 @@ def weekly_summary(
     }
 
 
-def contact_summary(contact: Mapping, as_of: str | date, cfg: Mapping) -> dict:
+def contact_summary(
+    contact: Mapping,
+    as_of: str | date,
+    cfg: Mapping,
+    open_companies: set[str] | None = None,
+) -> dict:
     """The short form of a contact. Leaves out peer_history and long text."""
     due = follow_up_due(contact, cfg)
     return {
@@ -529,7 +569,7 @@ def contact_summary(contact: Mapping, as_of: str | date, cfg: Mapping) -> dict:
         "next_step": contact["next_step"],
         "follow_up_due": due.isoformat() if due else None,
         "snoozed": snoozed_company(contact["company"], cfg),
-        "needs_action": attention_reason(contact, as_of, cfg),
+        "needs_action": attention_reason(contact, as_of, cfg, open_companies),
         "referral_path": has_referral_path(contact),
         "do_not_contact": block_reason(contact["company"], contact["email"], cfg),
         "verify_flag": contact["verify_flag"],

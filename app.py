@@ -898,14 +898,20 @@ def _check_link(value: str | None) -> None:
         raise ValueError("LinkedIn URL must be a web address (http or https)")
 
 
-def _contact_view(row, cfg: dict) -> dict:
-    return {**dict(row), **outreach.contact_summary(row, _today(), cfg)}
+def _contact_view(row, cfg: dict, open_companies: set[str] | None = None) -> dict:
+    return {**dict(row), **outreach.contact_summary(row, _today(), cfg, open_companies)}
+
+
+def _open_companies(conn, cfg: dict) -> set[str]:
+    """Company keys with an application still in play, for follow-up wording."""
+    return outreach.open_company_keys(db.fetch_open_application_companies(conn), cfg)
 
 
 def _contacts_context(conn, cfg: dict, params: dict) -> dict:
     """Everything the page body shows, for one set of filters."""
     rows = db.fetch_contacts(conn)
     today = _today()
+    open_companies = _open_companies(conn, cfg)
     skipped_tab = params.get("tab") == "skipped"
     if skipped_tab:
         shown = outreach.filter_contacts(
@@ -922,7 +928,7 @@ def _contacts_context(conn, cfg: dict, params: dict) -> dict:
             show_c=bool(params.get("show_c")),
             location=params.get("location") or None,
         )
-    views = {c["id"]: _contact_view(c, cfg) for c in rows}
+    views = {c["id"]: _contact_view(c, cfg, open_companies) for c in rows}
     return {
         "tab": "skipped" if skipped_tab else "active",
         "params": params,
@@ -934,7 +940,8 @@ def _contacts_context(conn, cfg: dict, params: dict) -> dict:
         "shown_count": len(shown),
         "active_count": sum(1 for c in rows if c["status"] != "Skip"),
         "skipped_count": sum(1 for c in rows if c["status"] == "Skip"),
-        "due": [views[c["id"]] for c, _ in outreach.follow_ups_due(rows, today, cfg)],
+        "due": [views[c["id"]]
+                for c, _ in outreach.follow_ups_due(rows, today, cfg, open_companies)],
         "watch": referral_watch.find_matches(conn, cfg, _years_cfg()),
         "week": outreach.weekly_summary(rows, db.fetch_interactions(conn), today, cfg),
     }
@@ -969,7 +976,9 @@ def contacts_body(request: Request, conn=Depends(get_db)):
 def contacts_due_count(conn=Depends(get_db)):
     """Nav badge. Empty when nothing is due, so CSS can hide it."""
     cfg = _outreach_cfg()
-    due = outreach.follow_ups_due(db.fetch_contacts(conn), _today(), cfg)
+    due = outreach.follow_ups_due(
+        db.fetch_contacts(conn), _today(), cfg, _open_companies(conn, cfg)
+    )
     total = len(due) + len(referral_watch.find_matches(conn, cfg, _years_cfg()))
     return HTMLResponse(str(total) if total else "")
 
@@ -983,7 +992,7 @@ def _render_contact_modal(request, conn, contact_id, cfg, *, warnings=(), error=
         request,
         "_contact_modal.html",
         {
-            "c": _contact_view(row, cfg),
+            "c": _contact_view(row, cfg, _open_companies(conn, cfg)),
             "interactions": db.fetch_interactions(conn, contact_id),
             "template": outreach.suggest_template(row, cfg),
             "double_up": outreach.double_up_warning(row["company"], cfg),

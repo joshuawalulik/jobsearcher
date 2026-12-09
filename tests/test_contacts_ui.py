@@ -210,7 +210,8 @@ def test_due_today_and_nav_count(client, conn):
     contact(conn, name="Overdue Person", status="Sent", date_contacted="2026-02-02")
     contact(conn, name="Fresh Person", status="Sent", date_contacted="2026-03-01")
     html = client.get("/contacts").text
-    assert "First follow-up due" in html
+    # No application exists at the test company, so the prompt says so.
+    assert "no open application" in html
     assert client.get("/contacts/due-count").text == "1"
 
 

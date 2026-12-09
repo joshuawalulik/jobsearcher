@@ -251,6 +251,24 @@ LANES = (
     "skipped",
 )
 
+# Lanes where an application is still in play. Companies outside this
+# set are "closed" to the contacts tab's follow-up wording.
+OPEN_LANES = ("considering", "ready", "applied", "interviewing", "offer")
+
+
+def fetch_open_application_companies(conn) -> list[str]:
+    """Names of companies with at least one application still in play."""
+    marks = ",".join("?" * len(OPEN_LANES))
+    rows = conn.execute(
+        f"""SELECT DISTINCT c.name
+            FROM applications a
+            JOIN jobs j ON j.id = a.job_id
+            JOIN companies c ON c.id = j.company_id
+            WHERE a.lane IN ({marks})""",
+        OPEN_LANES,
+    ).fetchall()
+    return [row["name"] for row in rows]
+
 
 # Outreach enums. Must match the contacts CHECK constraints above.
 CONTACT_TRACKS = ("agency", "company_recruiter", "referral", "mentor", "platform")

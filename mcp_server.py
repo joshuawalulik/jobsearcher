@@ -182,6 +182,11 @@ def _outreach_cfg() -> dict:
     return yaml.safe_load(PROFILE_PATH.read_text())["outreach"]
 
 
+def _open_companies(conn, cfg: dict) -> set[str]:
+    """Company keys with an application still in play, for follow-up wording."""
+    return outreach.open_company_keys(db.fetch_open_application_companies(conn), cfg)
+
+
 def _years_cfg() -> dict:
     profile = yaml.safe_load(PROFILE_PATH.read_text())
     return profile["scoring"]["seniority"]["years_to_level"]
@@ -201,7 +206,8 @@ def _require_contact(conn, contact_id: int):
 def _write_and_read(conn, contact_id: int, fields: dict, warnings: list[str], cfg: dict) -> dict:
     db.update_contact(conn, contact_id, **fields)
     row = db.get_contact(conn, contact_id)
-    return {"contact": outreach.contact_summary(row, _today(), cfg), "warnings": warnings}
+    summary = outreach.contact_summary(row, _today(), cfg, _open_companies(conn, cfg))
+    return {"contact": summary, "warnings": warnings}
 
 
 @_contact_tool
@@ -224,13 +230,14 @@ def list_contacts(
     conn = _connect()
     try:
         rows = db.fetch_contacts(conn)
+        open_companies = _open_companies(conn, cfg)
     finally:
         conn.close()
     matches = outreach.filter_contacts(
         rows, cfg, track=track, status=status, priority=priority, company=company,
         location=location,
     )
-    return [outreach.contact_summary(c, _today(), cfg) for c in matches]
+    return [outreach.contact_summary(c, _today(), cfg, open_companies) for c in matches]
 
 
 @_contact_tool
@@ -247,11 +254,12 @@ def get_contact(contact_id: int) -> dict:
     try:
         row = _require_contact(conn, contact_id)
         interactions = db.fetch_interactions(conn, contact_id)
+        open_companies = _open_companies(conn, cfg)
     finally:
         conn.close()
     return {
         **dict(row),
-        **outreach.contact_summary(row, _today(), cfg),
+        **outreach.contact_summary(row, _today(), cfg, open_companies),
         "double_up_warning": outreach.double_up_warning(row["company"], cfg),
         "interactions": [dict(i) for i in interactions],
         "suggested_template": outreach.suggest_template(row, cfg),
@@ -290,7 +298,9 @@ def add_contact(
         if duplicate:
             return {
                 "added": False,
-                "contact": outreach.contact_summary(duplicate, _today(), cfg),
+                "contact": outreach.contact_summary(
+                    duplicate, _today(), cfg, _open_companies(conn, cfg)
+                ),
                 "warnings": [f"Already saved as contact {duplicate['id']}"],
             }
         fields, warnings = outreach.plan_new_contact(
@@ -306,11 +316,12 @@ def add_contact(
         )
         contact_id = db.insert_contact(conn, **fields)
         row = db.get_contact(conn, contact_id)
+        open_companies = _open_companies(conn, cfg)
     finally:
         conn.close()
     return {
         "added": True,
-        "contact": outreach.contact_summary(row, _today(), cfg),
+        "contact": outreach.contact_summary(row, _today(), cfg, open_companies),
         "warnings": warnings,
     }
 
@@ -398,11 +409,12 @@ def list_followups_due(as_of: str | None = None) -> list[dict]:
     conn = _connect()
     try:
         rows = db.fetch_contacts(conn)
+        open_companies = _open_companies(conn, cfg)
     finally:
         conn.close()
     return [
-        outreach.contact_summary(contact, day, cfg)
-        for contact, _ in outreach.follow_ups_due(rows, day, cfg)
+        outreach.contact_summary(contact, day, cfg, open_companies)
+        for contact, _ in outreach.follow_ups_due(rows, day, cfg, open_companies)
     ]
 
 

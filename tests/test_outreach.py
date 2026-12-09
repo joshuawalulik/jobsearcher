@@ -222,6 +222,35 @@ def test_summary_carries_the_snooze_but_keeps_the_clock():
     assert outreach.contact_summary(row, "2026-03-09", CFG)["snoozed"] is None
 
 
+def test_closed_application_rewrites_the_follow_up_prompt():
+    # Default fixture track is company_recruiter at Acme Corp.
+    row = contact(status="Sent", date_contacted="2026-03-02")
+    closed = outreach.open_company_keys(["Globex"], CFG)
+    assert outreach.attention_reason(row, "2026-03-09", CFG, closed) == (
+        "Follow-up due, but no open application at Acme Corp: "
+        "send a keep-in-mind note or mark Cold"
+    )
+    # An open application under an alias spelling keeps the plain wording,
+    # and None means the caller didn't look.
+    alias_open = outreach.open_company_keys(["ACME Holdings"], CFG)
+    assert "First follow-up" in outreach.attention_reason(row, "2026-03-09", CFG, alias_open)
+    assert "First follow-up" in outreach.attention_reason(row, "2026-03-09", CFG)
+
+
+def test_closed_application_wording_is_for_company_recruiters_only():
+    # An agency thread isn't about one application at the agency itself.
+    row = contact(status="Sent", date_contacted="2026-03-02", track="agency")
+    assert "First follow-up" in outreach.attention_reason(row, "2026-03-09", CFG, set())
+
+
+def test_closed_application_wording_reaches_the_due_list_and_summary():
+    rows = [contact(status="Sent", date_contacted="2026-03-02")]
+    [(_, reason)] = outreach.follow_ups_due(rows, "2026-03-09", CFG, set())
+    assert "no open application" in reason
+    summary = outreach.contact_summary(rows[0], "2026-03-09", CFG, set())
+    assert "no open application" in summary["needs_action"]
+
+
 def test_attention_for_reply_without_next_step():
     assert "24 hours" in outreach.attention_reason(
         contact(status="Replied"), "2026-03-03", CFG

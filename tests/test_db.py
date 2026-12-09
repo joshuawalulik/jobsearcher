@@ -50,6 +50,26 @@ def test_foreign_keys_enforced(conn):
         )
 
 
+def test_fetch_open_application_companies(conn):
+    conn.executemany(
+        "INSERT INTO companies (name, ats_type, slug) VALUES (?, 'greenhouse', ?)",
+        [("Acme", "acme"), ("Globex", "globex"), ("Initech", "initech")],
+    )
+    conn.executemany(
+        "INSERT INTO jobs (company_id, external_id, title) VALUES (?, ?, 'Engineer')",
+        [(1, "a-1"), (2, "g-1"), (3, "i-1")],
+    )
+    conn.executemany(
+        "INSERT INTO applications (job_id, lane) VALUES (?, ?)",
+        [(1, "applied"), (2, "rejected"), (3, "skipped")],
+    )
+    assert db.fetch_open_application_companies(conn) == ["Acme"]
+    # A second application in an open lane revives a closed company.
+    conn.execute("INSERT INTO jobs (company_id, external_id, title) VALUES (2, 'g-2', 'Engineer')")
+    conn.execute("INSERT INTO applications (job_id, lane) VALUES (4, 'considering')")
+    assert sorted(db.fetch_open_application_companies(conn)) == ["Acme", "Globex"]
+
+
 def test_application_lane_constraint(conn):
     conn.execute(
         "INSERT INTO companies (name, ats_type, slug) VALUES ('Example', 'greenhouse', 'example')"
