@@ -87,6 +87,21 @@ def same_company(a: str | None, b: str | None, cfg: Mapping) -> bool:
     return bool(key) and key == company_key(b, cfg)
 
 
+def snoozed_company(company: str | None, cfg: Mapping) -> str | None:
+    """The snoozed_companies entry this company matches, or None.
+
+    A snoozed company's contacts keep their data and clocks, but outbound
+    prompts (follow-ups due, the Cold prompt) are paused — for a company
+    mid-interview or off-limits for now. Inbound still surfaces. Matching
+    goes through company_aliases, so the list entry and the contact rows
+    can spell the name differently.
+    """
+    for name in cfg.get("snoozed_companies") or []:
+        if same_company(company, name, cfg):
+            return name
+    return None
+
+
 def add_business_days(start: str | date, days: int) -> date:
     """Advance by weekdays only, matching a spreadsheet's WORKDAY()."""
     current = _to_date(start)
@@ -131,6 +146,12 @@ def attention_reason(contact: Mapping, as_of: str | date, cfg: Mapping) -> str |
     """Why this contact needs action on as_of, or None."""
     if contact["new_message"]:
         return f"New message {contact['new_message']}: read it and decide what's next"
+    if contact["status"] == "Replied" and not (contact["next_step"] or "").strip():
+        return "Replied with no next step: respond within 24 hours"
+    if snoozed_company(contact["company"], cfg):
+        # Only outbound prompts pause: the two inbound reasons above
+        # surface even at a snoozed company.
+        return None
     due = follow_up_due(contact, cfg)
     if due is not None and due <= _to_date(as_of):
         label = "First" if contact["status"] == "Sent" else "Second"
@@ -143,8 +164,6 @@ def attention_reason(contact: Mapping, as_of: str | date, cfg: Mapping) -> str |
         if not base or add_business_days(base, window) <= _to_date(as_of):
             return "No reply after two follow-ups: mark Cold"
         return None
-    if contact["status"] == "Replied" and not (contact["next_step"] or "").strip():
-        return "Replied with no next step: respond within 24 hours"
     return None
 
 
@@ -509,6 +528,7 @@ def contact_summary(contact: Mapping, as_of: str | date, cfg: Mapping) -> dict:
         "last_reply": contact["last_reply"],
         "next_step": contact["next_step"],
         "follow_up_due": due.isoformat() if due else None,
+        "snoozed": snoozed_company(contact["company"], cfg),
         "needs_action": attention_reason(contact, as_of, cfg),
         "referral_path": has_referral_path(contact),
         "do_not_contact": block_reason(contact["company"], contact["email"], cfg),

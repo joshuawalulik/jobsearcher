@@ -242,6 +242,11 @@ outreach:             # recruiter and referral contacts (data/jobs.db contacts t
     # message: first before follow-up 1, second between follow-up 1 and 2.
     first_business_days: 5
     second_business_days: 7
+  # Companies whose outbound prompts are paused: contacts there drop off
+  # Due today (follow-up and Cold prompts hold; rows read "Snoozed")
+  # while inbound still surfaces. Matched through company_aliases,
+  # case-blind. For a company mid-interview or off-limits for now.
+  snoozed_companies: []
   weekly_targets:       # shown as progress, never enforced
     agency_first_touches: 5
     company_recruiter_emails_min: 5

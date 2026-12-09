@@ -12,7 +12,7 @@
     <p class="modal-status">
       <span class="tracked">{{ c.status }}</span>
       {% if c.referral_path %}<span class="contact-badge path">{{ 'Standing referral' if c.standing_referral else 'Referral path' }}</span>{% endif %}
-      {% if c.follow_up_due %} · follow-up due {{ c.follow_up_due }}{% endif %}
+      {% if c.snoozed %} · snoozed ({{ c.snoozed }}){% elif c.follow_up_due %} · follow-up due {{ c.follow_up_due }}{% endif %}
     </p>
     {% if error %}<p class="status error">{{ error }}</p>{% endif %}
     {% for w in warnings %}<p class="status error">{{ w }}</p>{% endfor %}
