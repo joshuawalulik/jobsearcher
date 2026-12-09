@@ -1,19 +1,22 @@
 # JobSearcher
 
 [![CI](https://github.com/joshuawalulik/jobsearcher/actions/workflows/ci.yml/badge.svg)](https://github.com/joshuawalulik/jobsearcher/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/joshuawalulik/jobsearcher/actions/workflows/codeql.yml/badge.svg)](https://github.com/joshuawalulik/jobsearcher/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A personal job-search pipeline that scrapes applicant-tracking-system boards,
 scores every posting against a keyword profile with a **fully explainable,
-deterministic** scoring engine, and tracks applications end to end — from
-"new match" through resume tailoring to the reply sitting in your inbox.
+deterministic** scoring engine, and tracks the whole search end to end —
+applications from "new match" through resume tailoring to the reply sitting
+in your inbox, plus the recruiter relationships and the daily routine around
+them.
 
 Built for one user, running locally: FastAPI + HTMX + SQLite, no ORM, no
 Docker, no background queue — just a launchd timer and plain SQL.
 
-![The match feed with an expanded "why ranked here" score breakdown](docs/feed.png)
+![The match feed, ranked with score strips, beside the selected job's "why ranked here" breakdown](docs/feed.png)
 
-![The application tracker board](docs/tracker.png)
+![The application tracker board with an inbox-sync suggestion waiting on a card](docs/tracker.png)
 
 ## Why it exists
 
@@ -66,9 +69,35 @@ modals.
 and matches recruiter email to tracked applications. Classification is the
 same philosophy as scoring: deterministic phrase-bucket scoring
 (rejected/offer/interviewing) over quote-stripped bodies, with the full
-reasoning stored. It **suggests** lane moves on the tracker card — one click
-to accept, never auto-moves. Accepted and saved replies become the
+reasoning stored. Routing matches requisition numbers pulled from each
+application's posting URL before it falls back to titles, so an anonymous
+"Your job application status (Job number: N)" portal mail still lands on the
+right card. It **suggests** lane moves on the tracker card — one click to
+accept, never auto-moves. Accepted and saved replies become the
 application's reply history.
+
+**Outreach CRM** — Recruiter and referral contacts with an interaction log,
+business-day follow-up clocks (computed, never stored), and a Due-today
+queue that only asks for things that make sense: inbound mail always
+surfaces, a follow-up whose application has since closed says so instead of
+blindly prompting, companies you're mid-interview with can be snoozed
+(outbound prompts pause, inbound still shows), mentors never get a
+follow-up clock, and do-not-contact entries can't be messaged at all. A
+second IMAP pass logs contact mail both ways — LinkedIn InMail alerts
+become leads, sent mail moves a draft to Sent on its real date — and a
+referral watcher surfaces open roles at companies where someone has offered
+a standing referral.
+
+![The contacts page with the Due today queue and weekly outreach targets](docs/contacts.png)
+
+**Daily schedule** — A /schedule page that reads the day's time blocks from
+the profile (with per-weekday overrides and dated one-off plans, e.g. an
+interview day) and fills them in from what the database actually saw:
+applications decided, outreach sent, replies landed. Prep blocks are logged
+by hand, whole days can be excused ("Traveling") instead of scored, and the
+week strip averages only the days that count.
+
+![The schedule page scoring the day's blocks against the plan](docs/schedule.png)
 
 **Resume pipeline** — A YAML → DOCX/PDF renderer that produces a tightly
 specified single-page layout (explicit docDefaults so Word, Google Docs, and
@@ -91,15 +120,23 @@ Findings merge into one punch list you accept or reject item by item before
 a single line of the resume changes. The AI drafts and critiques; the human
 decides; the deterministic checker gets the last word.
 
+**Second opinions** — The deterministic score ranks; a written fit verdict
+judges. A CLI (`python -m fit_notes`) and a Claude Code skill read the top
+undecided matches against your real background and save a verdict (apply /
+caveats / skip) with the reason beside each score — shown in the UI, read by
+nothing in the ranking path, and guarded by a test that asserts the order
+and scores don't move. The LLM's judgment is stored as data you can
+disagree with, not baked into what you see.
+
 **Analytics** — Read-only SQL over your own funnel: reached-stage
 conversions, reply rate by score band, outcomes by resume version, the
 applied-within-48h effect, and which keywords correlate with advancing.
 
 **MCP server** — `mcp_server.py` exposes the tracker to Claude (or any MCP
-client) over stdio: list jobs in the considering lane, pull a full job
-description with its score breakdown, and append workflow notes back to the
-tracker card — so an AI assistant can help you tailor applications while the
-tracker stays the source of truth.
+client) over stdio: jobs and score breakdowns, workflow notes, the full
+contacts CRM (list/add/update, follow-ups due, interaction logging), and
+the daily schedule — so an AI assistant can run the application workflow
+and the outreach routine while the tracker stays the source of truth.
 
 **Demo mode** — `JOBSEARCHER_DEMO=1` runs the whole app on synthetic data,
 so it can be shown publicly without anyone's real job search in it. A
@@ -134,16 +171,18 @@ profile.yaml ──► scrapers/ ──► SQLite (jobs.db) ──► scoring/ �
   gates           ashby                                 (pure fns)         editor
   watchlist
                   email_sync.py ──► suggestions ──► tracker lanes
-                  (IMAP, deterministic phrase buckets)
+                  (IMAP, deterministic phrase buckets, req-number routing)
 
+                  contact_sync.py ──► outreach.py (pure rules) ──► contacts CRM
+                  schedule.py (pure) ──► /schedule        referral_watch.py
                   mcp_server.py ──► Claude / MCP clients (reads jobs.db directly)
                   resume_build.py ──► DOCX + PDF from YAML
 ```
 
-~10k lines of Python, a test suite covering the scrapers (against fixture
-boards), every gate and scoring rule, the FastAPI routes, email
-classification, the resume renderer, the MCP server, the request checks and
-the demo sandboxes.
+~21k lines of Python and a 1,100+ test suite covering the scrapers (against
+fixture boards), every gate, scoring and outreach rule, the FastAPI routes,
+email classification, the schedule, the resume renderer, the MCP server,
+the request checks and the demo sandboxes.
 
 ## Running it
 
@@ -207,6 +246,16 @@ Optional pieces:
 Multi-user, auth, deployment, Workday/Taleo scraping (no public JSON APIs),
 and LLM-based ranking. The last one is a feature: an LLM can help you *apply*
 (that's what the MCP server is for) — it doesn't get to decide what you see.
+
+## Status
+
+Actively developed and in daily use — it runs my real job search. The
+screenshots above are the live UI in demo mode (synthetic data, built by the
+real pipeline). Every pull request runs the full test suite, `pip-audit`
+over the hashed locks, `bandit`, and CodeQL; `main` is branch-protected and
+only merges green. Recent additions, newest first: the outreach CRM and
+contact-mail sync, the daily schedule, second opinions, requisition-number
+mail routing, demo mode and the security pass.
 
 ## A note on the history
 
