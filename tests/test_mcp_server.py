@@ -308,7 +308,8 @@ def test_list_followups_due(outreach_db):
     _contact(outreach_db, name="Sam Roe", status="Sent", date_contacted="2026-03-01")
     rows = mcp_server.list_followups_due()
     assert [r["contact_id"] for r in rows] == [due]
-    assert rows[0]["needs_action"].startswith("First follow-up due")
+    # No application exists at the test company, so the prompt says so.
+    assert rows[0]["needs_action"].startswith("Follow-up due, but no open application")
     assert mcp_server.list_followups_due(as_of="2026-01-01") == []
 
 
