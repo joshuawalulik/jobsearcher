@@ -59,6 +59,7 @@ def main() -> None:
         _contact_sync(conn, profile)
     finally:
         conn.close()
+    _pull_dependency_bump()
 
 
 def _email_sync(conn, profile: dict) -> None:
@@ -83,6 +84,22 @@ def _contact_sync(conn, profile: dict) -> None:
         print(contact_sync.format_summary(contact_sync.sync(conn, profile, secrets=secrets)), flush=True)
     except Exception as exc:
         print(f"Contact mail sync failed: {exc}", flush=True)
+
+
+def _pull_dependency_bump() -> None:
+    """Bring in a dependency bump merged on the public repo; never fatal.
+
+    The step lives in a private-only tool, so a copy of this repo without
+    it skips the step.
+    """
+    try:
+        import mirror_sync
+    except ImportError:
+        return
+    try:
+        mirror_sync.auto_pull()
+    except Exception as exc:
+        print(f"Dependency pull failed: {exc}", flush=True)
 
 
 if __name__ == "__main__":
