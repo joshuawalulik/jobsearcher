@@ -52,26 +52,60 @@ def _safe_name(name: str) -> str:
     return re.sub(r"[^\w\- ,]", "", name).strip() or "unknown"
 
 
+def _words(name: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", name.lower())
+
+
+def _folder_matches(folder: str, company: str) -> bool:
+    """Whether a folder name is a variant spelling of the company name.
+
+    The shorter name has to end where a word of the longer one ends:
+    "globex" serves "Globex Corp" and "acme co" serves "AcmeCo", but
+    "acme" never serves "Acmeworks Analytics" (it stops inside the word
+    "acmeworks", which is a different company that happens to share
+    letters). One exception: a company name that is a single glued word
+    ("Acmewidgets", the shape slug-derived names take) has no word ends
+    to check, so a shorter folder may match any prefix of it; the
+    reverse (a short company name inside a longer folder word) never
+    matches.
+    """
+    fw, cw = _words(folder), _words(company)
+    f, c = "".join(fw), "".join(cw)
+    if not f or not c:
+        return False
+    short, long_words = (f, cw) if len(f) <= len(c) else (c, fw)
+    run = ""
+    for w in long_words:
+        run += w
+        if run == short:
+            return True
+        if len(run) >= len(short):
+            break
+    return len(f) < len(c) and len(cw) == 1 and c.startswith(f)
+
+
 def find_company_dir(root: Path, company: str) -> Path:
     """The existing folder for a company, tolerating name variants.
 
-    Matches by lowercased alphanumeric comparison with containment in
-    either direction, so "globex" serves company "Globex Corp" and
-    "acme co" serves "AcmeCo". Shortest match wins (the oldest
-    folders tend to be the informal short names). Falls back to a new
-    folder named after the company.
+    A folder matches when its name and the company's agree once case,
+    spacing and punctuation are ignored, or when one is the other's
+    leading words (_folder_matches has the rule). An exact match wins;
+    otherwise the shortest matching name does (the oldest folders tend
+    to be the informal short names). _archive and hidden folders are
+    skipped. Falls back to a new folder named after the company.
     """
-    norm = re.sub(r"[^a-z0-9]", "", company.lower())
-    candidates = []
+    norm = "".join(_words(company))
+    exact, candidates = [], []
     if root.exists() and norm:
         for d in root.iterdir():
             if not d.is_dir() or d.name.startswith((".", "_")):
                 continue
-            dn = re.sub(r"[^a-z0-9]", "", d.name.lower())
-            if dn and (norm.startswith(dn) or dn.startswith(norm)):
+            if "".join(_words(d.name)) == norm:
+                exact.append(d)
+            elif _folder_matches(d.name, company):
                 candidates.append(d)
-    if candidates:
-        return min(candidates, key=lambda d: len(d.name))
+    if exact or candidates:
+        return min(exact or candidates, key=lambda d: len(d.name))
     return root / _safe_name(company)
 
 

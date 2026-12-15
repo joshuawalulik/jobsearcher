@@ -29,13 +29,19 @@ from app import app
 
 ROOT = Path(__file__).parent.parent
 
+# A fixed workday, so the schedule's blocks show whatever day the suite runs:
+# today's /schedule is a rest day with no blocks on a weekend.
+WORKDAY = "2026-03-09"  # a Monday
+
 PAGES = {
     "/": "Track",
     "/?view=all": "Track",
     "/feed": "Track",
     "/tracker": "Acme Corp",
-    "/schedule": "Triage",
-    "/schedule/body": "Triage",
+    "/schedule": "Week of",          # today, whatever kind of day it is
+    "/schedule/body": "Week of",
+    f"/schedule?day={WORKDAY}": "Triage",
+    f"/schedule/body?day={WORKDAY}": "Triage",
     "/contacts": "Priya Raman",
     "/contacts?tab=skipped": "Noor Haddad",
     "/contacts/body": "Priya Raman",
