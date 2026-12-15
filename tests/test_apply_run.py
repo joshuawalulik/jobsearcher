@@ -125,6 +125,75 @@ def test_find_company_dir_reuses_name_variants(tmp_path):
     assert apply_run.find_company_dir(tmp_path, "Archive Co") == tmp_path / "Archive Co"
 
 
+def test_find_company_dir_never_matches_inside_a_word(tmp_path):
+    # A short folder that is only the first letters of another company's
+    # first word is a different company: staging must not reuse it (or
+    # its resume version counter).
+    (tmp_path / "ACME").mkdir()
+    assert (
+        apply_run.find_company_dir(tmp_path, "Acmeworks Analytics")
+        == tmp_path / "Acmeworks Analytics"
+    )
+    # Same in the other direction: a short company name is not a longer
+    # folder's first letters.
+    (tmp_path / "Globexhood").mkdir()
+    assert apply_run.find_company_dir(tmp_path, "Glo") == tmp_path / "Glo"
+
+
+def test_find_company_dir_prefers_exact_match_over_shorter_variant(tmp_path):
+    (tmp_path / "ACME").mkdir()
+    (tmp_path / "Acmeworks Analytics").mkdir()
+    assert (
+        apply_run.find_company_dir(tmp_path, "Acmeworks Analytics")
+        == tmp_path / "Acmeworks Analytics"
+    )
+    assert apply_run.find_company_dir(tmp_path, "Acme") == tmp_path / "ACME"
+    # An exact match beats a shorter leading-words match too.
+    (tmp_path / "initech").mkdir()
+    (tmp_path / "Initech Labs").mkdir()
+    assert (
+        apply_run.find_company_dir(tmp_path, "Initech Labs")
+        == tmp_path / "Initech Labs"
+    )
+
+
+def test_find_company_dir_keeps_real_variants(tmp_path):
+    for name in ("The Daily Planet", "umbrella", "Hooli Inc", "Vandelaycom",
+                 "acme co", "stark"):
+        (tmp_path / name).mkdir()
+    # Case, spacing and punctuation differences.
+    assert (
+        apply_run.find_company_dir(tmp_path, "the daily-planet")
+        == tmp_path / "The Daily Planet"
+    )
+    assert apply_run.find_company_dir(tmp_path, "AcmeCo") == tmp_path / "acme co"
+    assert apply_run.find_company_dir(tmp_path, "Vandelay.com") == tmp_path / "Vandelaycom"
+    # Extra words on the company side: the folder is its leading words.
+    assert (
+        apply_run.find_company_dir(tmp_path, "Umbrella Entertainment and Media")
+        == tmp_path / "umbrella"
+    )
+    # Fewer words on the company side: the company is the folder's leading words.
+    assert apply_run.find_company_dir(tmp_path, "Hooli") == tmp_path / "Hooli Inc"
+    # A slug-style glued company name has no word ends to check, so a
+    # short folder still serves it.
+    assert apply_run.find_company_dir(tmp_path, "Starkindustries") == tmp_path / "stark"
+    assert apply_run.find_company_dir(tmp_path, "Starkfbg") == tmp_path / "stark"
+
+
+def test_lookalike_folder_does_not_lend_its_version_counter(tmp_path):
+    # The misfile this guards: staging reused a lookalike company's folder
+    # and continued its _v<N> counter.
+    other = tmp_path / "Acme" / "old role"
+    other.mkdir(parents=True)
+    (other / "Joshua_Walulik_Resume_Acme_v1.pdf").touch()
+    company = tmp_path / "Acmeworks Analytics"
+    assert apply_run.next_resume_version(
+        apply_run.find_company_dir(tmp_path, "Acmeworks Analytics")
+    ) == 1
+    assert apply_run.find_company_dir(tmp_path, "Acmeworks Analytics") == company
+
+
 def test_next_resume_version_scans_company_tree(tmp_path):
     company = tmp_path / "acme"
     (company / "old role").mkdir(parents=True)
