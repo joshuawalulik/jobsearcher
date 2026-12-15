@@ -64,11 +64,14 @@ def only_in_keyword_lists(text: str, keyword: str, list_words: list[str], min_ot
 # lower bound; decimals ("1.5+ years") are read whole, with a lookbehind
 # so the match can never start mid-number (the "5" of "1.5"). The
 # lookahead keeps "experience" unconsumed so "2+ years ..., 10+ years ...
-# experience" yields every number. Shared by the experience gate, the
+# experience" yields every number. The whitespace around the optional "+"
+# is written so only one quantifier can take any run of spaces: two
+# adjacent \s* made a digit followed by thousands of spaces take seconds
+# (CodeQL py/polynomial-redos, Dec 15). Shared by the experience gate, the
 # experience score penalty, and seniority detection.
 _YEARS_PATTERN = re.compile(
     r"(?<![\d.])(\d{1,2}(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\d{1,2}(?:\.\d{1,2})?)?"
-    r"\s*\+?\s*(?:years?|yrs?)"
+    r"\s*(?:\+\s*)?(?:years?|yrs?)"
     r"(?=[^.]{0,60}?experience)",
     re.IGNORECASE,
 )
@@ -92,7 +95,7 @@ _TECH_SCOPED_PATTERN = re.compile(
 # a minimum) and the words after it must be about engineering work.
 _REQUIREMENT_NUMBER = (
     r"(?<![\d.])(?:"
-    r"(\d{1,2}(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\d{1,2}(?:\.\d{1,2})?\s*\+?|\s*\+)"
+    r"(\d{1,2}(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\d{1,2}(?:\.\d{1,2})?(?:\s*\+)?|\s*\+)"
     r"|(?<=minimum )(\d{1,2}(?:\.\d{1,2})?)"
     r"|(?<=minimum of )(\d{1,2}(?:\.\d{1,2})?)"
     r"|(?<=min )(\d{1,2}(?:\.\d{1,2})?)"
@@ -130,7 +133,7 @@ _SUB_REQUIREMENT_LEAD = re.compile(
     re.IGNORECASE,
 )
 _EARLIER_YEARS_IN_SENTENCE = re.compile(
-    r"\d\s*\+?\s*(?:years?|yrs?)\b[^.\n]{0,100}$", re.IGNORECASE
+    r"\d\s*(?:\+\s*)?(?:years?|yrs?)\b[^.\n]{0,100}$", re.IGNORECASE
 )
 
 

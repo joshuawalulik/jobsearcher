@@ -211,3 +211,18 @@ LANGUAGES = ["java", "python", "go", "javascript", "typescript", "c#", "c++"]
 )
 def test_only_in_keyword_lists(text, expected):
     assert only_in_keyword_lists(text, "c++", LANGUAGES, 3) is expected
+
+
+def test_years_patterns_stay_linear_on_long_runs_of_spaces():
+    # A digit followed by a huge run of spaces used to backtrack through
+    # every way of splitting the spaces between two adjacent \s*, taking
+    # seconds at 8,000 spaces (CodeQL py/polynomial-redos).
+    import time
+
+    from scoring import text
+
+    started = time.perf_counter()
+    assert text.required_experience_years("9" + " " * 100_000) is None
+    assert text.required_experience_years("5 to 9" + " " * 100_000 + "+") is None
+    assert not text._is_sub_requirement("with 9" + " " * 124 + "x", 130)
+    assert time.perf_counter() - started < 1
