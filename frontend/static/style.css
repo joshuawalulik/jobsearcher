@@ -115,6 +115,7 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); ou
   text-decoration: none; white-space: nowrap;
 }
 .contact-badge.path { background: var(--good-soft); color: var(--good); }
+.contact-badge.touch { background: var(--accent-soft); color: var(--accent); }
 .pending-pill { background: var(--accent-soft); color: var(--accent); }
 .tracked { font-size: 13px; font-weight: 600; color: var(--muted); text-decoration: none; text-transform: capitalize; }
 .tracked.applied, .tracked.interviewing, .tracked.offer, .tracked.ready { color: var(--accent); }

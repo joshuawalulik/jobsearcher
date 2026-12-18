@@ -40,7 +40,10 @@ _DATE_FIELDS = ("date_contacted", "last_reply", "new_message")
 _PRIORITY_ORDER = {"A": 0, "B": 1, "C": 2, None: 3, "skip": 4}
 TRACK_ORDER = ("referral", "mentor", "agency", "company_recruiter", "platform")
 BADGE_PATH = "Referral path"
+BADGE_TOUCH = "In touch"
 BADGE_CONTACT = "Contact"
+# Strongest first: a company's job cards show the best label any contact earns.
+_BADGE_RANK = (BADGE_PATH, BADGE_TOUCH, BADGE_CONTACT)
 
 
 def _to_date(value: str | date) -> date:
@@ -439,6 +442,30 @@ def has_referral_path(contact: Mapping) -> bool:
     return contact["source"] == "own_pipeline" or bool(contact["last_reply"])
 
 
+def connection_badge(contact: Mapping) -> str | None:
+    """The label for a real connection, or None when there isn't one.
+
+    "Referral path" is kept for someone who could refer you: a contact on the
+    referral track, or anyone who offered a standing referral. A recruiter you
+    are really talking to, in-house or agency, is "In touch": a live thread,
+    not a way in.
+    """
+    if not has_referral_path(contact):
+        return None
+    if contact["track"] == "referral" or contact["standing_referral"]:
+        return BADGE_PATH
+    return BADGE_TOUCH
+
+
+def stronger_badge(new: str | None, old: str | None) -> str | None:
+    """The better of two job-card labels; either may be missing."""
+    if new is None:
+        return old
+    if old is None or _BADGE_RANK.index(new) < _BADGE_RANK.index(old):
+        return new
+    return old
+
+
 def is_watching(contact: Mapping, cfg: Mapping) -> bool:
     """Whether this contact's company should be watched for roles.
 
@@ -571,6 +598,7 @@ def contact_summary(
         "snoozed": snoozed_company(contact["company"], cfg),
         "needs_action": attention_reason(contact, as_of, cfg, open_companies),
         "referral_path": has_referral_path(contact),
+        "connection": connection_badge(contact),
         "do_not_contact": block_reason(contact["company"], contact["email"], cfg),
         "verify_flag": contact["verify_flag"],
         "has_gmail_draft": bool(contact["gmail_draft_id"]),
@@ -664,18 +692,20 @@ def group_by_track(contacts: list[Mapping]) -> list[tuple[str, list[Mapping]]]:
 def company_badges(contacts: list[Mapping], cfg: Mapping) -> dict[str, str]:
     """Job-card labels by company_key.
 
-    "Referral path" for a real connection, "Contact" for an active A or B
-    contact with no connection yet. A real connection always wins.
+    "Referral path" for someone who could refer you, "In touch" for a
+    recruiter you are really talking to, "Contact" for an active A or B
+    contact with no connection yet. The strongest label wins.
     """
     badges: dict[str, str] = {}
     for contact in contacts:
         key = company_key(contact["company"], cfg)
         if not key or contact["status"] in _INACTIVE:
             continue
-        if has_referral_path(contact):
-            badges[key] = BADGE_PATH
-        elif contact["priority"] in ("A", "B"):
-            badges.setdefault(key, BADGE_CONTACT)
+        badge = connection_badge(contact)
+        if badge is None and contact["priority"] in ("A", "B"):
+            badge = BADGE_CONTACT
+        if badge:
+            badges[key] = stronger_badge(badge, badges.get(key))
     return badges
 
 
@@ -688,11 +718,14 @@ def linked_badges(
     connects them.
     """
     by_id = {c["id"]: c for c in contacts}
-    return {
-        link["application_id"]: BADGE_PATH
-        for link in links
-        if link["contact_id"] in by_id and has_referral_path(by_id[link["contact_id"]])
-    }
+    badges: dict[int, str] = {}
+    for link in links:
+        contact = by_id.get(link["contact_id"])
+        badge = connection_badge(contact) if contact else None
+        if badge:
+            app_id = link["application_id"]
+            badges[app_id] = stronger_badge(badge, badges.get(app_id))
+    return badges
 
 
 def contacts_for_company(

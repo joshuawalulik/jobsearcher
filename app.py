@@ -610,7 +610,9 @@ def _lanes(conn) -> list[dict]:
     contacts = _attach_contact_badges(conn, all_apps)
     linked = outreach.linked_badges(contacts, db.fetch_contact_links(conn))
     for app_row in all_apps:
-        app_row["contact_badge"] = linked.get(app_row["id"]) or app_row.get("contact_badge")
+        app_row["contact_badge"] = outreach.stronger_badge(
+            linked.get(app_row["id"]), app_row.get("contact_badge")
+        )
     return [{"name": lane, "apps": apps} for lane, apps in by_lane.items()]
 
 
