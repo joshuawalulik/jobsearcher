@@ -7,7 +7,7 @@
   <p class="meta">
     <span>{{ a.company }}</span>
     {% if a.applied_at %}<span>applied {{ a.applied_at | short_date }}</span>{% endif %}
-    {% if a.contact_badge %}<a class="contact-badge{% if a.contact_badge == 'Referral path' %} path{% endif %}" href="/contacts?q={{ a.company | urlencode }}">{{ a.contact_badge }}</a>{% endif %}
+    {% if a.contact_badge %}<a class="contact-badge{% if a.contact_badge == 'Referral path' %} path{% elif a.contact_badge == 'In touch' %} touch{% endif %}" href="/contacts?q={{ a.company | urlencode }}">{{ a.contact_badge }}</a>{% endif %}
   </p>
   {% if a.next_action %}
   <p class="next-action"><svg class="i" aria-hidden="true"><use href="#arrow"/></svg> {{ a.next_action }}{% if a.next_action_due %} <span class="due">due {{ a.next_action_due | short_date }}</span>{% endif %}</p>

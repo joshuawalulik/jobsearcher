@@ -5,7 +5,7 @@
   <p class="meta">
     {{ job.company }}{% if job.location %} · {{ job.location }}{% endif %}
     {%- if job.posted_at %} · posted {{ job.posted_at | short_date }}{% endif %}
-    {% if job.contact_badge %}<a class="contact-badge{% if job.contact_badge == 'Referral path' %} path{% endif %}" href="/contacts?q={{ job.company | urlencode }}">{{ job.contact_badge }}</a>{% endif %}
+    {% if job.contact_badge %}<a class="contact-badge{% if job.contact_badge == 'Referral path' %} path{% elif job.contact_badge == 'In touch' %} touch{% endif %}" href="/contacts?q={{ job.company | urlencode }}">{{ job.contact_badge }}</a>{% endif %}
   </p>
   <div class="p-actions">
     {% if job.tracked %}

@@ -703,4 +703,6 @@ def test_tracker_card_shows_a_link_to_a_recruiter_at_another_company(client, con
                          source="own_pipeline")
     assert "contact-badge" not in client.get("/tracker").text
     db.link_contact_application(conn, contact_id, app_id)
-    assert 'class="contact-badge path"' in client.get("/tracker").text
+    page = client.get("/tracker").text
+    assert 'class="contact-badge touch"' in page
+    assert ">In touch</a>" in page

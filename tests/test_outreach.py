@@ -1047,9 +1047,47 @@ def test_groups_put_real_relationships_first_and_skip_empty_tracks():
 # Badges
 
 
-def test_badge_is_a_referral_path_for_a_real_connection():
-    rows = [contact(company="Acme", source="own_pipeline", priority=None)]
+def test_badge_is_a_referral_path_for_a_real_referral_connection():
+    rows = [contact(company="Acme", track="referral", source="own_pipeline",
+                    priority=None)]
     assert outreach.company_badges(rows, CFG) == {"acme corp": "Referral path"}
+
+
+@pytest.mark.parametrize("track", ["company_recruiter", "agency", "platform"])
+def test_a_recruiter_you_are_talking_to_is_in_touch_not_a_referral(track):
+    row = contact(company="Acme", track=track, source="own_pipeline",
+                  status="Replied", last_reply="2026-03-02")
+    assert outreach.connection_badge(row) == "In touch"
+    assert outreach.company_badges([row], CFG) == {"acme corp": "In touch"}
+
+
+def test_a_standing_referral_is_a_referral_path_on_any_track():
+    row = contact(company="Acme", source="own_pipeline", standing_referral=1)
+    assert outreach.connection_badge(row) == "Referral path"
+
+
+def test_no_connection_badge_without_a_real_connection():
+    assert outreach.connection_badge(contact(track="referral")) is None
+    assert outreach.connection_badge(
+        contact(track="referral", source="own_pipeline", status="Cold")) is None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_referral_beats_a_recruiter_thread_in_either_order(reverse):
+    rows = [
+        contact(id=1, company="Acme", source="own_pipeline"),
+        contact(id=2, company="Acme", track="referral", source="own_pipeline"),
+    ]
+    rows = rows[::-1] if reverse else rows
+    assert outreach.company_badges(rows, CFG) == {"acme corp": "Referral path"}
+
+
+def test_stronger_badge_keeps_the_better_label():
+    assert outreach.stronger_badge("In touch", "Referral path") == "Referral path"
+    assert outreach.stronger_badge("In touch", "Contact") == "In touch"
+    assert outreach.stronger_badge(None, "Contact") == "Contact"
+    assert outreach.stronger_badge("Contact", None) == "Contact"
+    assert outreach.stronger_badge(None, None) is None
 
 
 def test_badge_is_contact_for_a_or_b():
@@ -1074,25 +1112,30 @@ def test_a_real_connection_beats_a_contact_in_either_order(reverse):
         contact(id=2, company="Acme", source="own_pipeline"),
     ]
     rows = rows[::-1] if reverse else rows
-    assert outreach.company_badges(rows, CFG) == {"acme corp": "Referral path"}
+    assert outreach.company_badges(rows, CFG) == {"acme corp": "In touch"}
 
 
 def test_a_contact_who_replies_upgrades_the_badge():
     rows = [contact(company="Acme", priority="C", status="Replied",
                     last_reply="2026-03-02")]
-    assert outreach.company_badges(rows, CFG) == {"acme corp": "Referral path"}
+    assert outreach.company_badges(rows, CFG) == {"acme corp": "In touch"}
 
 
 def test_linked_badges_need_a_real_connection():
     rows = [
         contact(id=1, company="Staffing", source="own_pipeline"),
         contact(id=2, company="Staffing", source="peer_list"),
+        contact(id=3, company="Staffing", track="referral", source="own_pipeline"),
     ]
     links = [
         {"contact_id": 1, "application_id": 10},
         {"contact_id": 2, "application_id": 20},
+        {"contact_id": 3, "application_id": 30},
+        {"contact_id": 1, "application_id": 30},
     ]
-    assert outreach.linked_badges(rows, links) == {10: "Referral path"}
+    assert outreach.linked_badges(rows, links) == {
+        10: "In touch", 30: "Referral path",
+    }
 
 
 def test_check_interaction():
