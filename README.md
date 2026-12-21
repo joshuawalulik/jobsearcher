@@ -46,7 +46,10 @@ APIs only — no headless browsers, no HTML parsing arms race. Polite by
 construction: 1-second delay between companies, raw responses cached for
 debugging. A discovery CLI (`python -m scrapers.discover "Company" --add`)
 probes all three APIs with generated slug candidates and appends verified
-boards to your profile.
+boards to your profile. A fourth adapter reads **Eightfold** careers
+sites (the kind large companies host themselves): those boards hold
+thousands of postings, so each is swept as the searches you list for it,
+with posting details reused between sweeps to keep the request count low.
 
 **Gating & scoring** — A two-stage funnel. Stage 1 gates drop hard
 disqualifiers (excluded title keywords, location/work-type conflicts,

@@ -322,6 +322,18 @@ scraper:
   delay_seconds: 1      # polite gap between companies on a sweep
   timeout_seconds: 10
   user_agent: "personal-job-tool (you@example.com)"
+  # Eightfold careers sites are swept as named searches, never whole (the
+  # boards hold thousands of postings). One entry per watchlist company
+  # with ats: eightfold; slug must match the watchlist entry, e.g.
+  #   - slug: acme
+  #     host: careers.acme.example
+  #     domain: acme.example
+  #     searches:
+  #       - {query: software engineer, location: "New York, NY, United States"}
+  # max_results caps each search (default 100), max_details the new
+  # description calls per sweep (default 80).
+  eightfold:
+    boards: []
 
 contact_sync:         # contacts' mail -> interaction log, after each autosweep
   enabled: true       # needs config/secrets.yaml, like email:

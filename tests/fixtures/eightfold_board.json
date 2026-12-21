@@ -1,0 +1,49 @@
+{
+  "host": "careers.acme.example",
+  "positions": [
+    {
+      "id": 1970393550000001,
+      "displayJobId": "200000001",
+      "name": "Software Engineer II",
+      "locations": ["United States, Washington, Seattle", "United States, New York, New York"],
+      "standardizedLocations": ["Seattle, WA, US", "New York, NY, US"],
+      "postedTs": 1782907200,
+      "department": "Software Engineering",
+      "workLocationOption": "onsite",
+      "positionUrl": "/careers/job/1970393550000001"
+    },
+    {
+      "id": 1970393550000002,
+      "name": "Software Engineer II, Storage",
+      "locations": ["United States, Multiple Locations, Multiple Locations"],
+      "standardizedLocations": ["Seattle, WA, US"],
+      "postedTs": 1782993600,
+      "department": "Software Engineering",
+      "workLocationOption": "onsite",
+      "positionUrl": "/careers/job/1970393550000002"
+    },
+    {
+      "id": 1970393550000003,
+      "name": "Data Engineer",
+      "standardizedLocations": [],
+      "positionUrl": "/careers/job/1970393550000003"
+    },
+    {
+      "id": 1970393550000004,
+      "displayJobId": "200000004"
+    }
+  ],
+  "details": {
+    "1970393550000001": {
+      "postedTs": 1782907200,
+      "publicUrl": "https://careers.acme.example/careers/job/1970393550000001",
+      "jobDescription": "<b>Overview</b><br><div><p>Build agent platforms.</p></div><b>Qualifications</b><ul><li>2+ years of experience</li><li>Java or C#</li></ul>",
+      "efcustomTextWorkSite": ["3 days / week in-office"]
+    },
+    "1970393550000002": {
+      "postedTs": 1782993600,
+      "jobDescription": "<p>Own the storage layer.</p>",
+      "efcustomTextWorkSite": ["0 days / week in-office – remote"]
+    }
+  }
+}

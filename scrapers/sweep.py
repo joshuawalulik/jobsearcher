@@ -9,11 +9,11 @@ from pathlib import Path
 import yaml
 
 import db
-from scrapers import ashby, common, greenhouse, lever
+from scrapers import ashby, common, eightfold, greenhouse, lever
 
 PROFILE_PATH = Path(__file__).parent.parent / "config" / "profile.yaml"
 
-ADAPTERS = {mod.ATS_TYPE: mod for mod in (greenhouse, lever, ashby)}
+ADAPTERS = {mod.ATS_TYPE: mod for mod in (greenhouse, lever, ashby, eightfold)}
 
 
 def load_profile(path: Path = PROFILE_PATH) -> dict:
@@ -94,13 +94,25 @@ def upsert_jobs(conn, company_id: int, jobs: list[dict]) -> int:
     return new
 
 
-def sweep_company(conn, company, *, user_agent: str, timeout: float) -> tuple[int, int]:
+def sweep_company(
+    conn, company, *, user_agent: str, timeout: float, scraper_cfg: dict | None = None
+) -> tuple[int, int]:
     """Fetch, cache, normalize, and upsert one company's board.
 
     Returns (jobs_seen, jobs_new). Raises common.FetchError on failure.
+    An Eightfold board also needs its entry from the profile's scraper
+    section (which searches to run), passed in as scraper_cfg.
     """
     adapter = ADAPTERS[company["ats_type"]]
-    raw = adapter.fetch(company["slug"], user_agent=user_agent, timeout=timeout)
+    extra = {}
+    if adapter is eightfold:
+        cfg = scraper_cfg or {}
+        boards = (cfg.get("eightfold") or {}).get("boards")
+        extra = {
+            "board": eightfold.board_for(company["slug"], boards),
+            "delay": cfg.get("delay_seconds", 1),
+        }
+    raw = adapter.fetch(company["slug"], user_agent=user_agent, timeout=timeout, **extra)
     common.write_cache(company["ats_type"], company["slug"], raw)
     jobs = adapter.normalize(raw, company["slug"])
     new = upsert_jobs(conn, company["id"], jobs)
@@ -131,7 +143,9 @@ def run(conn, profile: dict) -> dict:
         if i > 0:
             time.sleep(delay)
         try:
-            seen, new = sweep_company(conn, company, user_agent=user_agent, timeout=timeout)
+            seen, new = sweep_company(
+                conn, company, user_agent=user_agent, timeout=timeout, scraper_cfg=scraper_cfg
+            )
             total_seen += seen
             total_new += new
             print(f"  {company['name']}: {seen} jobs ({new} new)")

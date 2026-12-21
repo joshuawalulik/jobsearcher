@@ -202,6 +202,32 @@ def test_init_db_rebuilds_companies_check_for_manual(tmp_path):
     conn.close()
 
 
+def test_init_db_rebuilds_companies_check_for_eightfold(tmp_path):
+    # A database from before the eightfold board type: 'manual' is already
+    # allowed, so the rebuild has to key on the newest type, not on 'manual'.
+    conn = db.get_connection(tmp_path / "old.db")
+    conn.executescript(
+        """
+        CREATE TABLE companies (
+            id          INTEGER PRIMARY KEY,
+            name        TEXT NOT NULL,
+            ats_type    TEXT NOT NULL CHECK (ats_type IN ('greenhouse', 'lever', 'ashby', 'manual')),
+            slug        TEXT NOT NULL,
+            active      INTEGER NOT NULL DEFAULT 1,
+            created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (ats_type, slug)
+        );
+        INSERT INTO companies (id, name, ats_type, slug, active) VALUES (7, 'Acme', 'manual', 'acme', 0);
+        """
+    )
+    db.init_db(conn)
+    row = conn.execute("SELECT id, name, active FROM companies WHERE slug = 'acme'").fetchone()
+    assert (row["id"], row["name"], row["active"]) == (7, "Acme", 0)
+    conn.execute("INSERT INTO companies (name, ats_type, slug) VALUES ('Acme', 'eightfold', 'acme')")
+    db.init_db(conn)  # idempotent second run
+    conn.close()
+
+
 def test_rescore_keeps_scores_for_tracked_gate_failed_jobs(client):
     # Track 'payments', then use a profile whose gates reject both
     # 'payments' (tracked) and 'platform' (untracked).
