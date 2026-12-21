@@ -14,7 +14,7 @@ and every job is re-scored on save.</p>
 <form method="post" action="/profile" class="profile-form">
   <section>
     <h2>Company watchlist ({{ v['companies'].splitlines() | length }})</h2>
-    <label>Companies <small>one per line: Name | ats | slug [| weight] &nbsp;(ats: greenhouse, lever, or ashby;
+    <label>Companies <small>one per line: Name | ats | slug [| weight] &nbsp;(ats: greenhouse, lever, ashby, or eightfold, which also needs a scraper.eightfold.boards entry in profile.yaml;
       weight is an optional score multiplier, e.g. 0.8 to down-weight an early-stage company).
       Additions are swept at the next sweep; removals go inactive, their jobs age out.</small>
       <textarea name="companies" rows="14">{{ v['companies'] }}</textarea>

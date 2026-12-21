@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS companies (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL,
     -- 'manual' = jobs added by hand, never swept, gated, or scored.
-    ats_type    TEXT NOT NULL CHECK (ats_type IN ('greenhouse', 'lever', 'ashby', 'manual')),
+    ats_type    TEXT NOT NULL CHECK (ats_type IN ('greenhouse', 'lever', 'ashby', 'eightfold', 'manual')),
     slug        TEXT NOT NULL,
     active      INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
@@ -375,16 +375,17 @@ def init_db(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_companies_check(conn: sqlite3.Connection) -> None:
-    """Rebuild companies if its CHECK predates the 'manual' ats_type.
+    """Rebuild companies if its CHECK predates the newest ats_type
+    ('manual' first, then 'eightfold').
 
     SQLite can't alter a CHECK constraint, so this is the standard
     copy-drop-rename dance with foreign keys off; jobs.company_id ids are
-    preserved. No-op once the constraint mentions 'manual'.
+    preserved. No-op once the constraint mentions 'eightfold'.
     """
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'companies'"
     ).fetchone()
-    if row is None or "'manual'" in row["sql"]:
+    if row is None or "'eightfold'" in row["sql"]:
         return
     conn.execute("PRAGMA foreign_keys = OFF")
     conn.execute(
@@ -392,7 +393,7 @@ def _migrate_companies_check(conn: sqlite3.Connection) -> None:
         CREATE TABLE companies_new (
             id          INTEGER PRIMARY KEY,
             name        TEXT NOT NULL,
-            ats_type    TEXT NOT NULL CHECK (ats_type IN ('greenhouse', 'lever', 'ashby', 'manual')),
+            ats_type    TEXT NOT NULL CHECK (ats_type IN ('greenhouse', 'lever', 'ashby', 'eightfold', 'manual')),
             slug        TEXT NOT NULL,
             active      INTEGER NOT NULL DEFAULT 1,
             created_at  TEXT NOT NULL DEFAULT (datetime('now')),

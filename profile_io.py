@@ -20,7 +20,7 @@ PROFILE_PATH = Path(__file__).parent / "config" / "profile.yaml"
 
 WORK_TYPES = ("remote", "hybrid", "onsite")
 SENIORITY_LEVELS = ("intern", "junior", "mid", "senior", "staff", "principal")
-ATS_TYPES = ("greenhouse", "lever", "ashby")
+ATS_TYPES = ("greenhouse", "lever", "ashby", "eightfold")
 
 # Editable fields: dotted path -> kind ('list' | 'int' | 'float' | 'bool'
 # | 'choice' | 'companies'). Form fields use these paths as input names.
