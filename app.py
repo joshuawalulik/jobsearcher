@@ -8,6 +8,7 @@ rejected view is the stored gate_reason strings. No scoring logic here.
 import json
 import re
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -45,15 +46,42 @@ FEED_PAGE = 50  # rows per load; paging mechanics, not a preference
 DISMISSED_ROWS = 100
 
 
+# A sweep's rescore can hold the database's write lock for a minute or more.
+# A worker that starts in that window (a --reload restart) must wait: if it
+# exits, the reloader keeps the port open with nothing behind it, and every
+# page hangs until the next code change.
+STARTUP_LOCK_WAIT_SECONDS = 300
+STARTUP_LOCK_RETRY_SECONDS = 2
+
+
+def init_db_when_free(
+    wait_seconds: float = STARTUP_LOCK_WAIT_SECONDS,
+    retry_seconds: float = STARTUP_LOCK_RETRY_SECONDS,
+    sleep=time.sleep,
+) -> None:
+    """Run init_db, waiting out a locked database instead of failing on it."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        conn = db.get_connection()
+        try:
+            db.init_db(conn)
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() >= deadline:
+                raise
+            print(f"Database is locked, retrying startup in {retry_seconds}s", flush=True)
+        finally:
+            conn.close()
+        sleep(retry_seconds)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if demo.ENABLED:
         demo.start_logging()
         demo.ensure_seed()  # the real database is never opened in demo mode
     else:
-        conn = db.get_connection()
-        db.init_db(conn)
-        conn.close()
+        init_db_when_free()
     yield
 
 
