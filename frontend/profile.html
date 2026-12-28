@@ -30,6 +30,9 @@ and every job is re-scored on save.</p>
       <label>Allowed locations <small>substring allowlist; empty = any</small>
         <textarea name="gates.allowed_locations" rows="12">{{ v['gates.allowed_locations'] }}</textarea>
       </label>
+      <label>Exact locations <small>whole location must match, e.g. bare "Remote"</small>
+        <textarea name="gates.allowed_locations_exact" rows="12">{{ v['gates.allowed_locations_exact'] }}</textarea>
+      </label>
       <div class="stack">
         <label>My work type
           <select name="gates.work_type.mine">

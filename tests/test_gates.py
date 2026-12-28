@@ -92,6 +92,29 @@ def test_missing_location_rejects_when_allowlist_set(gates_cfg):
     assert "location:" in result.reasons[0]
 
 
+@pytest.mark.parametrize("location", ["Hybrid", "USA", " usa ", "North America"])
+def test_exact_locations_pass_only_as_the_whole_location(gates_cfg, location):
+    gates_cfg["allowed_locations"] = ["New York"]
+    gates_cfg["allowed_locations_exact"] = ["Hybrid", "USA", "North America"]
+    assert check_gates(job(location=location), gates_cfg, now=NOW).passed
+
+
+@pytest.mark.parametrize(
+    "location", ["Hybrid - San Francisco", "USA, Texas", "North America or EMEA"]
+)
+def test_exact_locations_do_not_match_as_substrings(gates_cfg, location):
+    gates_cfg["allowed_locations"] = ["New York"]
+    gates_cfg["allowed_locations_exact"] = ["Hybrid", "USA", "North America"]
+    result = check_gates(job(location=location), gates_cfg, now=NOW)
+    assert result.reasons == [f"location: '{location}' matches none of allowed_locations"]
+
+
+def test_missing_exact_list_changes_nothing(gates_cfg):
+    gates_cfg.pop("allowed_locations_exact", None)
+    assert not check_gates(job(location="Hybrid"), gates_cfg, now=NOW).passed
+    assert check_gates(job(location="New York, NY"), gates_cfg, now=NOW).passed
+
+
 def test_empty_allowlist_accepts_anywhere(gates_cfg):
     gates_cfg["allowed_locations"] = []
     assert check_gates(job(location="Bengaluru, India"), gates_cfg, now=NOW).passed
