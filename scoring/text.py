@@ -137,6 +137,62 @@ _EARLIER_YEARS_IN_SENTENCE = re.compile(
 )
 
 
+# A years phrase under a "Preferred Qualifications" / "Nice to have" / "Bonus"
+# heading is a wish, not the role's floor: "Required: 2+ years ... experience"
+# followed by "Preferred: 1+ years of experience in backend services" is a
+# two-year role, and reading it as one made it junior. A heading is a short
+# line of its own (or the words before a colon at the start of a line); the
+# section runs until the next short non-bullet line, which is taken as the
+# next heading. Ending a section early only falls back to the old reading.
+_PREFERRED_HEADING = re.compile(
+    r"^[\s\W]{0,6}(?:preferred|nice[- ]to[- ]haves?|bonus|desired|pluses|"
+    r"(?:a\s+)?plus\b|what(?:\s+would|['’]d)\s+be\s+nice|even\s+better)\b[^:.\n]{0,45}:?\s*$",
+    re.IGNORECASE,
+)
+_PREFERRED_INLINE = re.compile(
+    r"^[\s\W]{0,6}(?:preferred|nice[- ]to[- ]haves?|bonus|desired)\b[^:.\n]{0,45}:\s*\S",
+    re.IGNORECASE,
+)
+_BULLET_LINE = re.compile(r"^\s*(?:[-*•·–]|\d{1,2}[.)])\s+")
+_HEADING_MAX_CHARS = 70
+
+
+def _preferred_spans(text: str) -> list[tuple[int, int]]:
+    """Character ranges of the text that sit under a preferred-style heading."""
+    spans: list[tuple[int, int]] = []
+    open_at: int | None = None
+    pos = 0
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        start, pos = pos, pos + len(line)
+        if not stripped:
+            continue
+        if len(stripped) <= _HEADING_MAX_CHARS and _PREFERRED_HEADING.match(stripped):
+            if open_at is None:
+                open_at = start
+            continue
+        if _PREFERRED_INLINE.match(stripped):
+            # "Preferred: 1+ years of ..." on one line covers that line only.
+            if open_at is None:
+                spans.append((start, pos))
+            continue
+        if (
+            open_at is not None
+            and len(stripped) <= _HEADING_MAX_CHARS
+            and not _BULLET_LINE.match(line)
+            and not stripped.endswith((".", ",", ";"))
+        ):
+            spans.append((open_at, start))
+            open_at = None
+    if open_at is not None:
+        spans.append((open_at, len(text)))
+    return spans
+
+
+def _in_spans(spans: list[tuple[int, int]], index: int) -> bool:
+    return any(start <= index < end for start, end in spans)
+
+
 def _is_sub_requirement(text: str, start: int) -> bool:
     before = text[max(0, start - 130):start]
     return bool(
@@ -171,6 +227,11 @@ def required_experience_years(text: str) -> int | float | None:
     whose only stated bar is "5+ years of experience with React" means
     five years.
 
+    Phrases under a preferred-style heading ("Preferred Qualifications",
+    "Nice to have", "Bonus") never set the floor while a phrase exists
+    outside one; a posting whose only years sit under such a heading still
+    reads them.
+
     Postings that never say "experience" fall back to
     _YEARS_OF_ENGINEERING_PATTERN.
 
@@ -179,11 +240,21 @@ def required_experience_years(text: str) -> int | float | None:
     """
     years: list[float] = []
     general: list[float] = []
+    preferred = _preferred_spans(text)
+    wished: list[tuple[float, bool]] = []
     for m in _YEARS_PATTERN.finditer(text):
         value = float(m.group(1))
+        is_general = not _TECH_SCOPED_PATTERN.match(text[m.end():])
+        if preferred and _in_spans(preferred, m.start()):
+            wished.append((value, is_general))
+            continue
         years.append(value)
-        if not _TECH_SCOPED_PATTERN.match(text[m.end():]):
+        if is_general:
             general.append(value)
+    if not years:
+        # Every years phrase is a preferred one: it is the only bar stated.
+        years = [value for value, _ in wished]
+        general = [value for value, is_general in wished if is_general]
     if not years:
         # Fallback for postings that never use the word "experience".
         years = _years_of_engineering(text)

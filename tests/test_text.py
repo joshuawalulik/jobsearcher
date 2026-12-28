@@ -226,3 +226,37 @@ def test_years_patterns_stay_linear_on_long_runs_of_spaces():
     assert text.required_experience_years("5 to 9" + " " * 100_000 + "+") is None
     assert not text._is_sub_requirement("with 9" + " " * 124 + "x", 130)
     assert time.perf_counter() - started < 1
+
+
+_TIERED = (
+    "Required Qualifications:\n"
+    "- Bachelor's degree AND 2+ years technical engineering experience.\n"
+    "\n"
+    "Preferred Qualifications:\n"
+    "- 1+ years of experience in backend service development\n"
+    "- Proficiency with AI coding tools\n"
+)
+
+
+@pytest.mark.parametrize(
+    "text, years",
+    [
+        # A preferred line never sets the floor while a required one exists
+        # (a real posting read as a one-year, junior role).
+        (_TIERED, 2),
+        ("Requirements\n- 5+ years of experience\n\nNice to have\n- 2+ years of experience in fintech\n", 5),
+        ("What you bring:\n- 4+ years of experience\n\nBonus points:\n- 1+ years of experience leading projects\n", 4),
+        ("- 3+ years of experience\nPreferred: 1+ years of experience in payments\n- Strong communication", 3),
+        # The section ends at the next heading, so a later bar still reads.
+        ("Preferred Qualifications:\n- 6+ years of experience in ads\n\nMinimum Qualifications:\n- 3+ years of experience\n", 3),
+        ("Nice to have\n- 8+ years of experience\n\nRequirements\n- 2+ years of experience\n", 2),
+        # A posting whose only years are preferred still reads them.
+        ("Preferred Qualifications:\n- 5+ years of experience with distributed systems\n", 5),
+        ("About the role\nBuild things.\n\nNice to have:\n- 3+ years of experience\n", 3),
+        # "preferred" inside a sentence is not a heading.
+        ("5+ years of experience preferred. Bachelor's degree, 2+ years of experience required.", 2),
+        ("We have a strong preferred partner network.\n- 3+ years of experience\n", 3),
+    ],
+)
+def test_preferred_years_never_set_the_floor(text, years):
+    assert required_experience_years(text) == years
