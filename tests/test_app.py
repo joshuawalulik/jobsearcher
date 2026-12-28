@@ -333,3 +333,41 @@ def test_short_date_shows_the_year_only_when_it_differs():
     assert app_module.short_date(f"{this_year}-11-04 10:00:00") == "Nov 4"
     assert app_module.short_date(f"{this_year - 1}-01-28") == f"Jan 28, {this_year - 1}"
     assert app_module.short_date(None) == ""
+
+
+def test_startup_waits_for_a_locked_database(tmp_path, monkeypatch):
+    # A rescore holding the write lock used to kill the worker at startup,
+    # leaving the reloader holding the port with nothing behind it.
+    calls = []
+
+    def init_db(conn):
+        calls.append(conn)
+        if len(calls) < 3:
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(db, "get_connection", lambda: sqlite3.connect(tmp_path / "t.db"))
+    monkeypatch.setattr(db, "init_db", init_db)
+    slept = []
+    app_module.init_db_when_free(wait_seconds=60, retry_seconds=2, sleep=slept.append)
+    assert len(calls) == 3
+    assert slept == [2, 2]
+
+
+def test_startup_gives_up_after_the_wait_and_on_other_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "get_connection", lambda: sqlite3.connect(tmp_path / "t.db"))
+
+    def locked(conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(db, "init_db", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        app_module.init_db_when_free(wait_seconds=0, sleep=lambda s: None)
+
+    def broken(conn):
+        raise sqlite3.OperationalError("no such table: jobs")
+
+    slept = []
+    monkeypatch.setattr(db, "init_db", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        app_module.init_db_when_free(wait_seconds=60, sleep=slept.append)
+    assert slept == []
