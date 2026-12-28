@@ -10,9 +10,13 @@ then each message goes through two pure steps:
 triage() says what the mail is. Ignored senders go first, then the lane
 buckets: quoted history is stripped, strong and weak phrases score, and
 a weak phrase alone can't decide. Without a lane, ignored phrases
-(verification codes, account mail) are filtered, automatic receipts are
-filed straight into reply history, mail from a person always surfaces,
-and the rest needs a reply marker.
+(verification codes, account mail) are filtered, automatic receipts that
+mention an application are filed straight into reply history, mail from
+a person always surfaces, and the rest needs a reply marker. Last, mail
+that was about to surface is checked for the company's own product
+writing to a customer (a payment notice, a statement, an account
+notice): with no application wording and no strong lane phrase in it,
+it is filtered with that reason.
 
 route() says which application it belongs to: never one that didn't
 exist yet when the mail arrived, the one whose requisition number (a
@@ -159,15 +163,16 @@ def score_buckets(
     strong_weight: int = 2,
 ) -> dict[str, dict]:
     """Every bucket with at least one hit, in yaml order: {lane: {score,
-    matched, evidence}}. `subject` and `text` are flattened, text with
-    quoted history already gone.
+    matched, evidence, strong}}. `subject` and `text` are flattened, text
+    with quoted history already gone. `strong` says a strong phrase was
+    among the hits.
 
     A phrase counts its tier's weight (strong_weight or 1) once in the
     body and subject_weight times in the subject. `matched` names what
     the mail actually said, not the pattern, so reasons stay readable."""
     scored = {}
     for lane, tiers in buckets.items():
-        score, matched, evidence = 0, [], None
+        score, matched, evidence, strong = 0, [], None, False
         for weight, tier in ((strong_weight, "strong"), (1, "weak")):
             for entry in tiers.get(tier) or []:
                 pattern = _pattern(entry)
@@ -176,6 +181,7 @@ def score_buckets(
                 if hit is None:
                     continue
                 score += weight * ((subject_weight if in_subject else 0) + (1 if in_body else 0))
+                strong = strong or tier == "strong"
                 label = f'"{hit.group(0)}"'
                 if in_subject:
                     label += " (subject)"
@@ -186,7 +192,8 @@ def score_buckets(
                 if in_body and evidence is None:
                     evidence = _sentence(text, in_body.start(), in_body.end())
         if score:
-            scored[lane] = {"score": score, "matched": matched, "evidence": evidence}
+            scored[lane] = {"score": score, "matched": matched, "evidence": evidence,
+                            "strong": strong}
     return scored
 
 
@@ -233,6 +240,45 @@ def is_person(msg: dict, cfg: dict) -> bool:
     return not any(re.search(p, local) for p in cfg.get("automated_senders") or [])
 
 
+def sent_by_service(msg: dict, cfg: dict) -> str | None:
+    """The header showing a bulk mail service sent this (the first of
+    email.machine_headers the mail carries), or None. Mail a person types
+    in Gmail or Outlook has none of them, whatever the address looks
+    like."""
+    present = {name.lower() for name in msg.get("headers") or []}
+    for header in cfg.get("machine_headers") or []:
+        if header.lower() in present:
+            return header
+    return None
+
+
+def product_mail(msg: dict, subject: str, text: str, cfg: dict) -> str | None:
+    """Why this reads as a company's product writing to its customer (a
+    payment notice, a receipt, a statement, an account notice), or None.
+
+    Two things are needed. The mail was not typed by a person: it comes
+    from a product mailbox (email.product_mail.senders), or it is list
+    mail, has an automated address, or carries a bulk mail service's
+    header. And it shows what it is: the product mailbox itself, or an
+    account phrase (email.product_mail.phrases) in the subject or body.
+    A recruiter typing a note that describes the product is neither, and
+    a reply inside a thread is a conversation, never account mail.
+    `subject` and `text` are flattened, text with quoted history gone."""
+    rules = cfg.get("product_mail") or {}
+    if "in-reply-to" in {name.lower() for name in msg.get("headers") or []}:
+        return None
+    sender = (msg.get("from_addr") or "").lower()
+    mailbox = any(re.search(p, sender) for p in rules.get("senders") or [])
+    if not mailbox and is_person(msg, cfg) and not sent_by_service(msg, cfg):
+        return None
+    for entry in rules.get("phrases") or []:
+        pattern = _pattern(entry)
+        hit = pattern.search(subject) or pattern.search(text)
+        if hit:
+            return f'mentions "{hit.group(0)}"'
+    return "sent from a product mailbox" if mailbox else None
+
+
 def _decision(kind, reason=None, *, lane=None, evidence=None, auto_file=False) -> dict:
     return {"kind": kind, "lane": lane, "reason": reason, "evidence": evidence,
             "auto_file": auto_file}
@@ -258,10 +304,34 @@ def triage(msg: dict, cfg: dict) -> dict:
         subject_weight=cfg.get("subject_weight", 2),
         strong_weight=cfg.get("strong_weight", 2),
     )
+    markers = cfg["reply_markers"]
+    marker = reply_marker(subject, markers)
+    marker_in_body = marker is None
+    marker = marker or reply_marker(text, markers)
+
     lane, reason, evidence = classify(scored, cfg.get("min_score", 2))
     if lane:
-        return _decision(lane, reason, lane=lane, evidence=evidence)
+        decision = _decision(lane, reason, lane=lane, evidence=evidence)
+    else:
+        decision = _without_a_lane(msg, subject, text, scored, marker, marker_in_body, cfg)
 
+    # A company's own product writing to its customer (a payment notice, a
+    # statement, an account notice) is not about an application. This
+    # only ever replaces a card or a filing, and it stands aside for any
+    # application wording and for a strong lane phrase, so a miss leaves
+    # a card on the tracker and never loses a recruiter's mail.
+    surfaces = decision["kind"] not in (None, "noise")
+    strong_lane = bool(lane) and scored[lane]["strong"]
+    if surfaces and marker is None and not strong_lane:
+        product = product_mail(msg, subject, text, cfg)
+        if product:
+            return _decision("noise", f"ignored: product account mail, {product}")
+    return decision
+
+
+def _without_a_lane(msg: dict, subject: str, text: str, scored: dict,
+                    marker: str | None, marker_in_body: bool, cfg: dict) -> dict:
+    """triage() for mail no lane bucket decided."""
     for entry in cfg.get("ignore_phrases") or []:
         pattern = _pattern(entry)
         hit = pattern.search(subject) or pattern.search(text)
@@ -276,11 +346,21 @@ def triage(msg: dict, cfg: dict) -> dict:
 
     # A receipt is only filed unseen when nothing else in it points
     # anywhere: a stray "hiring manager" keeps it in front of the user.
+    # And only when it mentions an application at all, because "we will
+    # be in touch" and "reach out to our support team" are what any
+    # customer-service mail says.
     stray = ", ".join(label for hit in scored.values() for label in hit["matched"])
     if receipt and not person and not stray:
+        sentence = _sentence(text, receipt.start(), receipt.end())
+        if marker is None:
+            return _decision(
+                "reply",
+                f'looks like a receipt ("{receipt.group(0)}"), but never mentions an application',
+                evidence=sentence,
+            )
         return _decision(
             "receipt", f'automatic receipt: "{receipt.group(0)}"', auto_file=True,
-            evidence=_sentence(text, receipt.start(), receipt.end()),
+            evidence=sentence,
         )
     if person:
         return _decision("person", "from a person, not an automated sender",
@@ -291,13 +371,9 @@ def triage(msg: dict, cfg: dict) -> dict:
             evidence=next(hit["evidence"] for hit in scored.values()),
         )
 
-    markers = cfg["reply_markers"]
-    marker = reply_marker(subject, markers)
-    in_body = marker is None
-    marker = marker or reply_marker(text, markers)
     if marker is None:
         return _decision(None)
-    if in_body and msg.get("bulk"):
+    if marker_in_body and msg.get("bulk"):
         return _decision("noise", f'ignored: mailing list, "{marker}" only in the body')
     return _decision("reply", f'reply mentions "{marker}"',
                      evidence=_evidence_for(marker, text))
@@ -375,7 +451,9 @@ def _is_bulk(msg: email.message.Message) -> bool:
 
 def parse_message(uid: str, raw: bytes) -> dict:
     """Raw RFC822 bytes → {uid, from_name, from_addr, subject,
-    received_at, body, message_id, bulk, to_addrs}."""
+    received_at, body, message_id, bulk, headers, to_addrs}. `headers`
+    is the names only, lowercased: enough to tell a bulk mail service's
+    send or a reply in a thread, and no header value is kept."""
     msg = email.message_from_bytes(raw)
     from_name, from_addr = email.utils.parseaddr(_decode(msg.get("From")))
     received_at = None
@@ -395,6 +473,7 @@ def parse_message(uid: str, raw: bytes) -> dict:
         "body": _body_text(msg),
         "message_id": (msg.get("Message-ID") or "").strip() or None,
         "bulk": _is_bulk(msg),
+        "headers": sorted({name.lower() for name in msg.keys()}),
         "to_addrs": [
             addr.lower() for _, addr in email.utils.getaddresses(
                 [_decode(v) for v in (msg.get_all("To") or []) + (msg.get_all("Cc") or [])]

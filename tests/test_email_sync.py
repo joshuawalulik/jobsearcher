@@ -36,18 +36,27 @@ EMAIL_CFG = {
     "receipt_phrases": ["received your application", "will review"],
     "automated_senders": ["no-?reply", "careers", "^(hello|team)$"],
     "automated_domains": ["ats.example"],
+    "machine_headers": ["Feedback-ID", "X-Mail-Service"],
+    "product_mail": {
+        "senders": [
+            r"^([a-z0-9-]+)@([a-z0-9-]+\.)*\1\.[a-z]{2,}$",
+            r"^(receipts?|billing)[+@]",
+        ],
+        "phrases": ["you paid", "amount paid", "scheduled to be deleted", "run failed"],
+    },
 }
 
 MAIL_DATE = "2026-09-10"  # the Date header of raw_email()
 AUTOMATED = "no-reply@acme.com"
 
 
-def mail(subject="", body="", sender=AUTOMATED, bulk=False):
-    return {"subject": subject, "body": body, "from_addr": sender, "bulk": bulk}
+def mail(subject="", body="", sender=AUTOMATED, bulk=False, headers=()):
+    return {"subject": subject, "body": body, "from_addr": sender, "bulk": bulk,
+            "headers": [name.lower() for name in headers]}
 
 
-def decide(subject="", body="", sender=AUTOMATED, bulk=False):
-    return email_sync.triage(mail(subject, body, sender, bulk), EMAIL_CFG)
+def decide(subject="", body="", sender=AUTOMATED, bulk=False, headers=()):
+    return email_sync.triage(mail(subject, body, sender, bulk, headers), EMAIL_CFG)
 
 
 # --- lane buckets -----------------------------------------------------------
@@ -187,6 +196,154 @@ def test_receipt_words_in_the_subject_alone_do_not_file():
     assert decide("We received your application", "Log in for details.")["kind"] == "reply"
 
 
+def test_receipt_that_never_mentions_an_application_stays_visible():
+    # "We will review" is what any support desk says. Without application
+    # wording it is shown, never filed unseen.
+    found = decide("Thanks for joining the Acme community", "Our team will review your profile.")
+    assert found["kind"] == "reply"
+    assert found["auto_file"] is False
+    assert found["reason"] == (
+        'looks like a receipt ("will review"), but never mentions an application'
+    )
+    assert found["evidence"] == "Our team will review your profile."
+
+
+def test_receipt_files_when_the_subject_carries_the_application_wording():
+    found = decide("Thank you for applying to Acme", "Our team will review it shortly.")
+    assert found["kind"] == "receipt" and found["auto_file"] is True
+
+
+# --- product account mail ------------------------------------------------------
+
+BRAND = "acme@acme.com"  # the product writing to its customer, not a recruiter
+
+
+def test_product_mailbox_is_filtered_with_no_phrase_at_all():
+    # Every other check takes this address for a person.
+    assert email_sync.is_person(mail(sender=BRAND), EMAIL_CFG)
+    found = decide("Your card is on its way", "It should arrive in a week.", sender=BRAND)
+    assert found["kind"] == "noise"
+    assert found["reason"] == "ignored: product account mail, sent from a product mailbox"
+    assert found["evidence"] is None
+
+
+@pytest.mark.parametrize("sender", [
+    "acme@acme.com", "acme@email.acme.com", "receipts+acct_1a2b3c@globex.com",
+    "billing@globex.com",
+])
+def test_product_mailbox_shapes(sender):
+    assert decide("Hello", "Good news.", sender=sender)["kind"] in ("noise", None)
+    assert email_sync.product_mail(mail(sender=sender), "", "", EMAIL_CFG) == (
+        "sent from a product mailbox"
+    )
+
+
+@pytest.mark.parametrize("sender", [
+    "jane.doe@acme.com", "hr@hr.acme.com", "acme@ats.example", "acme.jobs@acme.com",
+])
+def test_ordinary_addresses_are_not_product_mailboxes(sender):
+    assert email_sync.product_mail(mail(sender=sender, bulk=True), "", "", EMAIL_CFG) is None
+
+
+def test_product_mailbox_reason_quotes_the_account_phrase_when_there_is_one():
+    found = decide("Pat Doe paid $12.00 to your Acme account",
+                   "You paid Pat Doe $12.00. See transaction.", sender=BRAND)
+    assert found["kind"] == "noise"
+    assert found["reason"] == 'ignored: product account mail, mentions "You paid"'
+
+
+def test_tagged_billing_mailbox_is_filtered():
+    found = decide("Your Globex receipt", "Receipt from Globex. Amount paid $7.00.",
+                   sender="receipts+acct_1a2b3c@initech.com")
+    assert found["kind"] == "noise"
+    assert found["reason"] == 'ignored: product account mail, mentions "Amount paid"'
+
+
+def test_account_phrase_on_service_sent_mail_is_filtered_but_typed_mail_surfaces():
+    subject, body = "Your order", "Amount paid: $20.00. Thanks for shopping."
+    # A personal-looking address, but a bulk mail service sent it.
+    sent = decide(subject, body, sender="auto-confirm@acme.com", headers=["Feedback-ID"])
+    assert sent["kind"] == "noise"
+    assert sent["reason"] == 'ignored: product account mail, mentions "Amount paid"'
+    # The same words typed by a recruiter describing the product: a person.
+    typed = decide("Acme role", "Hi Alex, the team owns the amount paid screen. Free to talk?",
+                   sender="jane.doe@acme.com")
+    assert typed["kind"] == "person"
+
+
+def test_account_notice_is_not_filed_as_a_receipt():
+    # The receipt phrase used to file this unseen on the application.
+    found = decide(
+        "Your Acme account is scheduled to be deleted",
+        "Log in within 30 days to keep it. Questions? Our support team will review them.",
+    )
+    assert found["kind"] == "noise"
+    assert found["reason"] == 'ignored: product account mail, mentions "scheduled to be deleted"'
+
+
+def test_application_wording_always_beats_the_product_filter():
+    found = decide("Update on your application", "It should arrive in a week.", sender=BRAND)
+    assert found["kind"] == "person"
+    filed = decide("Thanks", "We received your application. Amount paid: nothing, of course.")
+    assert filed["kind"] == "receipt"
+
+
+def test_strong_lane_phrase_beats_the_product_filter_but_weak_ones_do_not():
+    invite = decide("Next steps", "Can we schedule a call about the role?", sender=BRAND)
+    assert invite["kind"] == "interviewing"
+    # A failed payment says "unfortunately … at this time" too.
+    failed = decide("Payment problem", "Unfortunately we could not charge your card at this time.",
+                    sender="billing@acme.com")
+    assert failed["kind"] == "noise"
+    assert failed["reason"] == "ignored: product account mail, sent from a product mailbox"
+    # The same weak pair from an ordinary sender is still a rejection.
+    assert decide("Update", "Unfortunately, not at this time.")["kind"] == "rejected"
+
+
+def test_ci_notice_with_a_weak_subject_hit_is_not_an_interview():
+    cfg = {**EMAIL_CFG, "classify": {"interviewing": {"weak": ["schedule"]}}}
+    found = email_sync.triage(mail(
+        "[alex/tool] PR run failed: CI - Add the Schedule tab", "Workflow: CI. Jobs: none.",
+        sender="notifications@acme.com", bulk=True,
+    ), cfg)
+    assert found["kind"] == "noise"
+    assert found["reason"] == 'ignored: product account mail, mentions "run failed"'
+
+
+def test_reply_in_a_thread_is_never_product_mail():
+    found = decide("Re: Thursday", "That works, see you then.", sender=BRAND,
+                   headers=["In-Reply-To", "Feedback-ID"])
+    assert found["kind"] == "person"
+
+
+def test_product_filter_never_adds_rows_for_mail_that_was_dropped_anyway():
+    # Marketing from an automated sender: silent before, silent now.
+    found = decide("60% off", "You paid full price last time. Not today.", bulk=True)
+    assert found["kind"] is None
+
+
+def test_product_filter_is_off_without_config():
+    cfg = {k: v for k, v in EMAIL_CFG.items() if k not in ("product_mail", "machine_headers")}
+    found = email_sync.triage(mail("Your card is on its way", "Soon.", sender=BRAND), cfg)
+    assert found["kind"] == "person"
+
+
+def test_sent_by_service_names_the_header():
+    assert email_sync.sent_by_service(mail(headers=["X-Mail-Service"]), EMAIL_CFG) == (
+        "X-Mail-Service"
+    )
+    assert email_sync.sent_by_service(mail(headers=["Received"]), EMAIL_CFG) is None
+    assert email_sync.sent_by_service({"from_addr": "a@b.com"}, EMAIL_CFG) is None
+
+
+def test_score_buckets_says_whether_a_strong_phrase_hit():
+    scored = email_sync.score_buckets(
+        "", "Unfortunately, not at this time. See you at the onsite phone screen.", CLASSIFY
+    )
+    assert scored["rejected"]["strong"] is False
+    assert scored["interviewing"]["strong"] is True
+
+
 # --- people and plain replies ------------------------------------------------
 
 def test_person_surfaces_with_no_phrase_at_all():
@@ -314,6 +471,85 @@ def test_real_config_marketing_link_is_not_a_receipt_signal(real_cfg):
 
 
 @needs_profile
+@pytest.mark.parametrize("sender, headers, subject, body", [
+    # a payment notice from the brand's own mailbox
+    ("acme@acme.com", ["Feedback-ID"],
+     "Pat Doe paid $12.00 to your Acme account. Leave it in Acme or transfer it.",
+     "Pat Doe paid you $12.00. Money credited to your Acme account. Transaction ID 6A1."),
+    ("acme@acme.com", ["Feedback-ID"], "Your October 2026 transaction history",
+     "Your transaction history for October 2026 is now available. Please do not reply."),
+    # another company's receipt, sent through the payment company's mailbox
+    ("receipts+acct_1A2b3C4d@acme.com", ["Feedback-ID"], "Your Globex receipt [#1234-5678]",
+     "Receipt from Globex. Amount paid $7.00. If you have any questions, contact us."),
+    ("failed-payments+acct_1A2b3C4d@acme.com", ["Feedback-ID"],
+     "$9.99 payment to Globex was unsuccessful",
+     "We were unable to charge your card for your Globex subscription."),
+    # an account notice that says "reach out", which used to file as a receipt
+    ("no-reply@acme.com", [], "Your Acme account is scheduled to be deleted",
+     "Log in within 30 days to keep it active. If you need assistance, please reach out "
+     "to our Support team."),
+    # a developer-programme notice, same receipt phrase
+    ("no-reply@legal.acme.com", ["Feedback-ID"],
+     "Acme for Developers — new tiers, and updated Terms",
+     "If you have a pending quota application, you'll need to reapply. Thanks for building "
+     "with Acme and please reach out to the Community with questions."),
+])
+def test_real_config_filters_product_account_mail(real_cfg, sender, headers, subject, body):
+    found = email_sync.triage(mail(subject, body, sender, headers=headers), real_cfg)
+    assert found["kind"] == "noise", found
+    assert found["reason"].startswith("ignored: product account mail, "), found
+
+
+@needs_profile
+def test_real_config_ci_notice_is_not_an_interview(real_cfg):
+    found = email_sync.triage(mail(
+        "[alex/tool] PR run failed: CI - Add the Schedule tab (abc1234)",
+        "CI workflow run. You are receiving this because you are subscribed to this thread.",
+        sender="notifications@acme.com", bulk=True,
+    ), real_cfg)
+    assert found["kind"] == "noise", found
+
+
+@needs_profile
+@pytest.mark.parametrize("sender, headers, subject, body, kind", [
+    # a recruiter typing about the product is a person
+    ("jane.doe@acme.com", [], "Acme role",
+     "Hi Alex, you'd own the transaction history page and how we show an amount paid.",
+     "person"),
+    # an ATS receipt through a bulk mail service still files
+    ("no-reply@ats.example", ["Feedback-ID", "X-SES-Outgoing"], "Thanks for applying!",
+     "We received your application and will review it. Manage your subscription to job alerts.",
+     "receipt"),
+    # a rejection made of weak phrases only still reads as one
+    ("no-reply@ats.example", ["X-Mailgun-Sid"], "Update on your application",
+     "Unfortunately we will keep your resume on file. Best of luck in your search.",
+     "rejected"),
+    # an interview invite from the brand's own mailbox
+    ("acme@acme.com", ["Feedback-ID"], "Next steps with Acme",
+     "We would like to schedule a phone screen. Your order of interviews is below.",
+     "interviewing"),
+    # a recruiter's assistant writing through an ATS, with the application named
+    ("jane.doe@acme.com", ["X-Mailgun-Sid"], "Regarding your application to Acme",
+     "We have updated the terms of the offer process and will be in touch.", "person"),
+])
+def test_real_config_product_filter_leaves_recruiting_mail_alone(
+    real_cfg, sender, headers, subject, body, kind
+):
+    found = email_sync.triage(mail(subject, body, sender, headers=headers), real_cfg)
+    assert found["kind"] == kind, found
+
+
+@needs_profile
+def test_real_config_receipt_without_application_wording_is_a_card(real_cfg):
+    found = email_sync.triage(mail(
+        "Acme NDA Form for Alex J. Candidate",
+        "Please complete the attached form. Reach out to your recruiter with questions.",
+        sender="acme+autoreply@talent.ats.example",
+    ), real_cfg)
+    assert found["kind"] == "reply" and found["auto_file"] is False, found
+
+
+@needs_profile
 def test_real_config_keeps_an_invite_out_of_the_receipts(real_cfg):
     body = "We received your application and would love to talk. Pick a time on my calendly."
     found = email_sync.triage(mail("Thank you for applying to Acme", body), real_cfg)
@@ -375,6 +611,16 @@ def test_parse_message_drops_inline_css():
 ])
 def test_parse_message_flags_list_mail(headers):
     assert email_sync.parse_message("1", raw_email(headers=headers))["bulk"] is True
+
+
+def test_parse_message_keeps_header_names_only():
+    parsed = email_sync.parse_message("7", raw_email(
+        headers={"Feedback-ID": "1.us-east-1.abc:AmazonSES", "In-Reply-To": "<x@acme.com>"}
+    ))
+    assert "feedback-id" in parsed["headers"] and "in-reply-to" in parsed["headers"]
+    assert "from" in parsed["headers"]
+    assert not any("AmazonSES" in name for name in parsed["headers"])
+    assert email_sync.sent_by_service(parsed, EMAIL_CFG) == "Feedback-ID"
 
 
 def test_gmail_link_strips_brackets_and_encodes():
@@ -690,6 +936,23 @@ def test_sync_records_noise_with_its_reason_but_no_body(conn):
     imap.fetched.clear()
     assert email_sync.sync(conn, {"email": EMAIL_CFG}, imap=imap)["ignored"] == 0
     assert imap.fetched == []
+
+
+def test_sync_lists_product_account_mail_as_ignored_not_as_a_card(conn):
+    app_in_lane(conn, "applied")
+    imap = FakeIMAP({"1": raw_email(
+        subject="Pat Doe paid $12.00 to your Acme account",
+        body="You paid Pat Doe $12.00. Transaction ID 6A1.",
+        sender="Acme <acme@acme.com>", headers={"Feedback-ID": "1:acme"},
+    )})
+    summary = email_sync.sync(conn, {"email": EMAIL_CFG}, imap=imap)
+    assert summary["ignored"] == 1 and summary["new"] == 0 and summary["receipts"] == 0
+    assert rows(conn) == []
+    ignored = db.fetch_ignored_emails(conn)[0]
+    assert ignored["reason"] == 'ignored: product account mail, mentions "You paid"'
+    assert ignored["from_addr"] == "acme@acme.com"
+    report = email_sync.format_dry_run(email_sync.dry_run(conn, {"email": EMAIL_CFG}, imap))
+    assert "ignore — ignored: product account mail" in report
 
 
 def test_sync_masks_a_code_in_the_subject_of_ignored_mail(conn):
