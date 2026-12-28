@@ -75,7 +75,10 @@ same philosophy as scoring: deterministic phrase-bucket scoring
 reasoning stored. Routing matches requisition numbers pulled from each
 application's posting URL before it falls back to titles, so an anonymous
 "Your job application status (Job number: N)" portal mail still lands on the
-right card. It **suggests** lane moves on the tracker card — one click to
+right card. Mail from a company's own product (payment notices, receipts,
+account notices) is recognised and filtered with its reason, so applying to
+a company you're also a customer of doesn't fill the tracker with false
+replies. It **suggests** lane moves on the tracker card — one click to
 accept, never auto-moves. Accepted and saved replies become the
 application's reply history.
 

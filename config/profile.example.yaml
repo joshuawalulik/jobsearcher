@@ -424,6 +424,61 @@ email:                # inbox → tracker suggestions (creds in git-ignored conf
     - myworkday.com
     - icims.com
     - clinchtalent.com
+  # Headers only a bulk mail service adds (Amazon SES, SendGrid, Mailgun,
+  # SparkPost, Postmark, Mailchimp, Salesforce Marketing Cloud). Mail a
+  # person types in Gmail or Outlook carries none of them, so one of
+  # these on a personal-looking address means a system sent it. Used
+  # only by product_mail below; it never hides mail on its own.
+  machine_headers:
+    - Feedback-ID
+    - X-SES-Outgoing
+    - X-SG-EID
+    - X-Mailgun-Sid
+    - X-MSYS-API
+    - X-CSA-Complaints
+    - X-PM-Message-Id
+    - X-Mandrill-User
+    - X-MC-User
+    - X-SFMC-Stack
+  # A company's own product writing to you as its customer: payment
+  # notices, receipts, statements, account and policy notices. With an
+  # application open there, that mail matches the company search and
+  # used to become a card. It is filtered (listed under Ignored mail with
+  # this reason) only when it was about to become a card or a filed
+  # receipt, was not typed by a person, has no application wording
+  # (reply_markers) and no strong lane phrase, and is not a reply in a
+  # thread. So a miss leaves a card; it never hides a recruiter's mail.
+  product_mail:
+    # Product mailboxes, regex on the whole From address (lowercased).
+    # Mail from one needs no phrase.
+    senders:
+      # the brand's own name as the mailbox: acme@acme.com, acme@email.acme.com
+      - ^([a-z0-9-]+)@([a-z0-9-]+\.)*\1\.[a-z]{2,}$
+      # billing mailboxes, tagged per account or plain: receipts+acct_1a2b@
+      - ^(receipts?|invoices?|statements?|billing|(failed-)?payments?|orders?|refunds?)[+@]
+    # Account wording, subject or body, whole-word regexes like the lane
+    # phrases. Keep each one in the form account mail uses ("you paid",
+    # "amount paid"), never a bare product noun a recruiter would use to
+    # describe the job ("payments").
+    phrases:
+      - (you paid|paid you)
+      - paid \$\s?[\d,.]+ to your
+      - amount (paid|due|charged)
+      - receipt (from|number)
+      - your [\w.' -]{0,40}receipt
+      - payment (to|from) [^.!?]{1,60} (was|is) (unsuccessful|declined|not successful)
+      - (payment|charge|transaction) (was |has |has been )?(unsuccessful|declined|failed|refunded)
+      - unable to (charge|process your payment)
+      - update your (billing|payment) (information|details|method)
+      - transaction (history|details|id)
+      - (statement|invoice) is (now )?(ready|available)
+      - your (order|subscription|membership|trip|ride|delivery|refund|purchase|invoice|statement|balance)
+      - scheduled to be (deleted|closed|deactivated)
+      - (account|data) (will be|has been|is being|was) (deleted|deactivated|closed|suspended|removed)
+      - keep (your )?account active
+      - (updated?|updating|updates to|changes to) (the |our )?([\w-]+ ){0,3}(terms|polic(y|ies)|user agreement)
+      - (workflow|pr|ci) run (failed|succeeded|cancell?ed)
+      - subscribed to this thread
   # Every bucket is scored after quoted reply/forward history is
   # stripped: a phrase counts strong_weight (strong) or 1 (weak), once in
   # the body and subject_weight times in the subject. A bucket needs
@@ -499,7 +554,11 @@ email:                # inbox → tracker suggestions (creds in git-ignored conf
   # in the body only, and forward-looking on purpose: rejections thank
   # you for applying too, and say "after reviewing your application", so
   # those words must not be enough to file a mail unseen. Anything these
-  # miss just stays a normal Save reply card.
+  # miss just stays a normal Save reply card. So does a match in mail
+  # that has none of the reply_markers below: "we will be in touch" and
+  # "reach out to our support team" are what any customer-service mail
+  # says, so a receipt is only filed unseen when it mentions an
+  # application.
   receipt_phrases:
     - (received|got) your application
     - application (has been|was) received
