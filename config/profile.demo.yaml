@@ -112,6 +112,9 @@ gates:                # Stage 1 — drop, don't score
     - Remote in the US
     - Remote within         # 'Remote within (Canada or) United States'
     - Remote-Friendly, United States
+  allowed_locations_exact:  # whole location must equal one of these
+    - Remote                # bare label; "Remote - India" still fails
+    - United States
   clearance_keywords:       # security-clearance demands you can't meet
     - TS/SCI
     - "top secret"

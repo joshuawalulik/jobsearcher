@@ -57,12 +57,20 @@ def _excluded_title_reason(title: str, excluded: list[str]) -> str | None:
     return f"excluded-title: title contains {listed}"
 
 
-def _location_reason(location: str | None, allowed: list[str]) -> str | None:
+def _location_reason(
+    location: str | None, allowed: list[str], exact: list[str] | None = None
+) -> str | None:
+    """`allowed` entries match anywhere in the location; `exact` entries
+    must be the whole location. The exact list is for bare labels such as
+    "Remote", which as a substring would also admit "Remote - India"."""
     if not allowed:
         return None
     if not location:
         return "location: posting has no location to check against allowed_locations"
-    if any(part.lower() in location.lower() for part in allowed):
+    lowered = location.lower()
+    if any(part.lower() in lowered for part in allowed):
+        return None
+    if lowered.strip() in {entry.strip().lower() for entry in exact or []}:
         return None
     return f"location: '{location}' matches none of allowed_locations"
 
@@ -158,7 +166,11 @@ def check_gates(job: dict, gates_cfg: dict, *, now: datetime) -> GateResult:
         reason
         for reason in (
             _excluded_title_reason(title, gates_cfg["excluded_title_keywords"]),
-            _location_reason(location, gates_cfg["allowed_locations"] or []),
+            _location_reason(
+                location,
+                gates_cfg["allowed_locations"] or [],
+                gates_cfg.get("allowed_locations_exact") or [],
+            ),
             _work_type_reason(location, gates_cfg["work_type"]),
             _clearance_reason(f"{title}\n{description}", gates_cfg["clearance_keywords"]),
             _snoozed_company_reason(

@@ -30,6 +30,7 @@ FIELDS = {
     "gates.work_type.mine": "choice",
     "gates.work_type.reject_conflicts": "bool",
     "gates.allowed_locations": "list",
+    "gates.allowed_locations_exact": "list",
     "gates.clearance_keywords": "list",
     "gates.max_posting_age_days": "int",
     "gates.max_required_experience_years": "int",
