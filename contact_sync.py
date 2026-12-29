@@ -23,6 +23,7 @@ so they stay manual.
 """
 
 import argparse
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,8 @@ _RULE = re.compile(r"^-{10,}\s*$", re.M)
 _REPLY_PREFIX = re.compile(r"^message replied:\s*", re.IGNORECASE)
 _SUFFIX = re.compile(r"\s+via linkedin$|\s*\(via linkedin\)$", re.IGNORECASE)
 SUMMARY_LIMIT = 200
+ERROR_LIMIT = 200
+STATE_KEY = "last_contact_sync"  # db.app_state: the newest run's result, as JSON
 EMAIL_BATCH = 25
 
 
@@ -241,6 +244,62 @@ def _apply(conn, plan: dict, msg: dict, cfg: dict, folder: Path) -> str | None:
     return None
 
 
+def _count(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def result_record(summary: dict | None, error: str | None, now: datetime,
+                  previous: dict | None = None) -> dict:
+    """What one run leaves behind for the Contacts page: counts, or the
+    failure, plus when a run last worked so a failure shows how stale
+    the log is. No names and no message text."""
+    at = now.strftime("%Y-%m-%d %H:%M:%S")
+    if error is not None:
+        return {"at": at, "ok": False, "error": error[:ERROR_LIMIT],
+                "ok_at": (previous or {}).get("ok_at")}
+    return {
+        "at": at, "ok": True, "ok_at": at,
+        "logged": summary["logged"], "leads": summary["leads"],
+        "auto_replies": summary.get("auto_replies", 0),
+        "ignored": len(summary["ignored"]), "refused": len(summary["refused"]),
+        "baseline": summary["baseline"],
+    }
+
+
+def result_line(record: dict) -> str:
+    """One run's outcome in a few words, for the Contacts header."""
+    if not record["ok"]:
+        return record.get("error") or "no reason given"
+    if record.get("baseline"):
+        return _count(record["baseline"], "existing message", "existing messages") + " marked seen"
+    parts = [
+        text for count, text in (
+            (record["logged"], _count(record["logged"], "message", "messages") + " logged"),
+            (record["leads"], _count(record["leads"], "new lead", "new leads")),
+            (record.get("auto_replies", 0),
+             _count(record.get("auto_replies", 0), "automatic reply", "automatic replies")),
+            (record["ignored"], f"{record['ignored']} ignored"),
+            (record["refused"], f"{record['refused']} refused"),
+        ) if count
+    ]
+    return ", ".join(parts) if parts else "nothing new"
+
+
+def last_result(conn) -> dict | None:
+    """The newest run's record, or None before the first one."""
+    stored = db.get_state(conn, STATE_KEY)
+    try:
+        record = json.loads(stored) if stored else None
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) and "at" in record else None
+
+
+def _record(conn, summary: dict | None, error: str | None, now: datetime) -> None:
+    record = result_record(summary, error, now, last_result(conn))
+    db.set_state(conn, STATE_KEY, json.dumps(record))
+
+
 def _uids(imap, query: str) -> list[str]:
     status, data = imap.uid("SEARCH", None, "X-GM-RAW", f'"{query}"')
     if status != "OK" or not data or not data[0]:
@@ -281,8 +340,20 @@ def sync(conn, profile: dict, *, secrets: dict | None = None, imap=None, now=Non
          days: int | None = None, baseline: bool = False,
          folder: Path = db.CONVERSATIONS_DIR) -> dict:
     """One pass. With baseline, mail is marked seen and nothing else happens."""
-    cfg = profile["contact_sync"]
     now = now or datetime.now(timezone.utc)
+    try:
+        summary = _sync(conn, profile, secrets, imap, now, days, baseline, folder)
+    except Exception as exc:
+        # Left where the Contacts page shows it: a broken sync used to
+        # reach only the sweep log.
+        _record(conn, None, str(exc) or type(exc).__name__, datetime.now(timezone.utc))
+        raise
+    _record(conn, summary, None, datetime.now(timezone.utc))
+    return summary
+
+
+def _sync(conn, profile, secrets, imap, now, days, baseline, folder) -> dict:
+    cfg = profile["contact_sync"]
     own_imap = imap is None
     if own_imap:
         imap = email_sync._connect(profile["email"], secrets)

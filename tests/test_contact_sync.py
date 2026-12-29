@@ -385,6 +385,56 @@ def test_dry_run_writes_nothing(conn, folder):
     assert db.seen_contact_mail(conn) == set()
 
 
+def test_a_run_leaves_its_result_for_the_contacts_page(conn, folder):
+    assert contact_sync.last_result(conn) is None
+    contact(conn)
+    run(conn, FakeIMAP(alert=[alert("Pat Doe", "Are you free Tuesday?"),
+                              alert("Sam Spam", "Hello", msg_id="<2@x>")]), folder)
+    record = contact_sync.last_result(conn)
+    assert (record["ok"], record["logged"], record["ignored"]) == (True, 1, 1)
+    assert record["ok_at"] == record["at"]
+    assert contact_sync.result_line(record) == "1 message logged, 1 ignored"
+    # Counts only: who wrote and what they said stay in the log itself.
+    assert "Pat" not in db.get_state(conn, contact_sync.STATE_KEY)
+
+
+def test_a_quiet_run_says_nothing_new(conn, folder):
+    run(conn, FakeIMAP(), folder)
+    assert contact_sync.result_line(contact_sync.last_result(conn)) == "nothing new"
+
+
+def test_a_failed_run_is_recorded_and_keeps_when_it_last_worked(conn, folder):
+    run(conn, FakeIMAP(), folder)
+    worked = contact_sync.last_result(conn)["at"]
+
+    class Broken(FakeIMAP):
+        def select(self, folder, readonly=False):
+            raise OSError("cannot read from timed out object")
+
+    with pytest.raises(OSError):
+        run(conn, Broken(), folder)
+    record = contact_sync.last_result(conn)
+    assert (record["ok"], record["ok_at"]) == (False, worked)
+    assert contact_sync.result_line(record) == "cannot read from timed out object"
+
+
+def test_a_long_error_is_cut_short():
+    record = contact_sync.result_record(None, "x" * 500, NOW)
+    assert len(record["error"]) == contact_sync.ERROR_LIMIT and record["ok_at"] is None
+
+
+def test_result_line_counts_each_kind():
+    summary = {"logged": 2, "leads": 1, "auto_replies": 1, "ignored": [],
+               "refused": ["Umbrella is do-not-contact"], "baseline": 0}
+    line = contact_sync.result_line(contact_sync.result_record(summary, None, NOW))
+    assert line == "2 messages logged, 1 new lead, 1 automatic reply, 1 refused"
+
+
+def test_a_damaged_record_reads_as_none(conn):
+    db.set_state(conn, contact_sync.STATE_KEY, "not json")
+    assert contact_sync.last_result(conn) is None
+
+
 def test_format_summary_counts_automatic_replies_apart():
     summary = {"logged": 1, "leads": 0, "auto_replies": 2, "ignored": [], "refused": [],
                "baseline": 0}

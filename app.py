@@ -21,6 +21,7 @@ from starlette.routing import Match
 from markupsafe import Markup, escape
 
 import analytics
+import contact_sync
 import db
 import demo
 import email_sync
@@ -1057,6 +1058,20 @@ def _contacts_context(conn, cfg: dict, params: dict) -> dict:
     }
 
 
+def _contact_sync_stamp(conn) -> dict | None:
+    """The contact mail sync's last run, for the Contacts header: when,
+    what it did or why it failed, and when it last worked."""
+    record = contact_sync.last_result(conn)
+    if record is None:
+        return None
+    return {
+        "ok": record["ok"],
+        "ago": _ago(record["at"]),
+        "line": contact_sync.result_line(record),
+        "last_ok": _ago(record["ok_at"]) if not record["ok"] and record.get("ok_at") else None,
+    }
+
+
 @app.get("/contacts", response_class=HTMLResponse)
 def contacts_page(request: Request, conn=Depends(get_db)):
     params = dict(request.query_params)
@@ -1065,6 +1080,7 @@ def contacts_page(request: Request, conn=Depends(get_db)):
         "contacts.html",
         {
             **_contacts_context(conn, _outreach_cfg(), params),
+            "mail_sync": _contact_sync_stamp(conn),
             "statuses": db.CONTACT_STATUSES,
             "priorities": db.CONTACT_PRIORITIES,
             "tracks": outreach.TRACK_ORDER,

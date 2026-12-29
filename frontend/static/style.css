@@ -311,6 +311,7 @@ td.tt a:hover { color: var(--accent); }
 .gate-group > summary strong { font: 600 17px var(--title); }
 .gate-group > summary em { margin-left: auto; font: 600 19px var(--title); }
 .sweep-errors summary { cursor: pointer; color: var(--bad); }
+.stamp .sync-failed { color: var(--bad); font-weight: 600; }
 
 /* --- contacts --- */
 .contact-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--line); margin: 4px 0 12px; }

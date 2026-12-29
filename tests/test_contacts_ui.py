@@ -1,9 +1,13 @@
 """Route tests for the Contacts page and job-card badges, over a tmp SQLite DB."""
 
+import json
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 
 import app as app_module
+import contact_sync
 import db
 from app import app, get_db
 
@@ -188,6 +192,32 @@ def test_conversation_page_only_serves_saved_conversations(client, conversations
 
 def test_reply_rate_label_says_who_it_counts(client, conn):
     assert "of people you messaged first" in client.get("/contacts").text
+
+
+def test_header_shows_the_last_contact_mail_sync(client, conn):
+    assert "Contact mail" not in client.get("/contacts").text  # before any run
+    now = datetime.now(timezone.utc)
+    ok = contact_sync.result_record(
+        {"logged": 2, "leads": 1, "ignored": [], "refused": [], "baseline": 0}, None, now
+    )
+    db.set_state(conn, contact_sync.STATE_KEY, json.dumps(ok))
+    html = client.get("/contacts").text
+    assert "Contact mail synced 0 min ago" in html
+    assert "2 messages logged, 1 new lead" in html and "sync-failed" not in html
+
+
+def test_header_shows_a_failed_contact_mail_sync_and_when_it_last_worked(client, conn):
+    now = datetime.now(timezone.utc)
+    earlier = contact_sync.result_record(
+        {"logged": 0, "leads": 0, "ignored": [], "refused": [], "baseline": 0},
+        None, now - timedelta(hours=9),
+    )
+    failed = contact_sync.result_record(None, "<b>timed out</b>", now, earlier)
+    db.set_state(conn, contact_sync.STATE_KEY, json.dumps(failed))
+    html = client.get("/contacts").text
+    assert 'class="sync-failed">Contact mail sync failed 0 min ago' in html
+    assert "&lt;b&gt;timed out&lt;/b&gt;" in html  # an error's text is never markup
+    assert "Last worked 9h ago" in html
 
 
 def test_a_new_message_shows_under_due_with_dismiss(client, conn):
