@@ -645,7 +645,7 @@ def recommended_stage(
     try:
         recommend_run.stage(conn, load_profile(PROFILE_PATH), job_id, **_stage_args())
     except recommend_run.Refused as err:
-        return PlainTextResponse(str(err), status_code=409)
+        return PlainTextResponse(err.reason, status_code=409)
     return _recommended_response(request, conn, run=run, staged=[job_id])
 
 

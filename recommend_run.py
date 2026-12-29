@@ -17,6 +17,7 @@ Staging is always the user's click (or this command): it is apply_run's
 
 import argparse
 import json
+import logging
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -29,8 +30,16 @@ from scrapers import common, lookup
 HISTORY_RUNS = 10  # earlier runs offered on the page; display only
 
 
+log = logging.getLogger(__name__)
+
+
 class Refused(ValueError):
-    """Staging turned down, with the reason to show."""
+    """Staging turned down. reason is text this module wrote for the user;
+    an underlying error's own wording goes to the log, never into it."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def settings(profile: dict) -> dict:
@@ -179,7 +188,8 @@ def live_reason(conn, job: dict, profile: dict, *, fetch=_fetch_posting) -> str 
     try:
         posting = fetch(job, profile)
     except common.FetchError as err:
-        return f"{unseen}, and its board couldn't be reached to confirm ({err})"
+        log.warning("live check failed for job %s: %s", job.get("id"), err)
+        return f"{unseen}, and its board couldn't be reached to confirm"
     if posting is None:
         return f"{unseen}, and its board no longer lists it"
     return None
@@ -216,10 +226,11 @@ def stage(
         info = apply_run.start_job(conn, job_id, root)
     except OSError as err:
         # start_job tracks before it writes, so the card exists by now.
+        log.warning("role folder for job %s not written: %s", job_id, err)
         raise Refused(
             f"{job['company']} — {job['title']} is on the tracker, but its role folder "
-            f"couldn't be written under {root}: {err.strerror or err}"
-        ) from err
+            f"couldn't be written under {root}"
+        ) from None
     return {"app_id": info["app_id"], "already": False,
             "folder": info["folder"], "basename": info["basename"]}
 
@@ -236,7 +247,7 @@ def stage_all(conn, profile: dict, *, root: Path | None, fetch=_fetch_posting) -
             stage(conn, profile, row["job_id"], root=root, fetch=fetch)
             staged.append(row["job_id"])
         except Refused as err:
-            refused[row["job_id"]] = str(err)
+            refused[row["job_id"]] = err.reason
     return {"staged": staged, "refused": refused}
 
 
