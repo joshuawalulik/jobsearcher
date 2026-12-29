@@ -421,3 +421,74 @@ def test_dismissed_reads_stay_on_their_index(conn):
 def test_tracked_lookup_uses_the_applications_index(conn):
     plan = _plan_of(conn, lambda: db.count_matches(conn, undecided=True))
     assert "idx_applications_job" in plan
+
+
+def test_enable_wal_switches_the_file_and_is_repeatable(tmp_path):
+    path = tmp_path / "wal.db"
+    conn = db.get_connection(path)
+    assert db.enable_wal(conn) == "wal"
+    assert db.enable_wal(conn) == "wal"
+    db.init_db(conn)
+    conn.close()
+    again = db.get_connection(path)
+    assert again.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    again.close()
+
+
+def test_wal_lets_a_reader_read_while_a_writer_holds_the_database(tmp_path):
+    path = tmp_path / "wal.db"
+    writer = db.get_connection(path)
+    db.enable_wal(writer)
+    db.init_db(writer)
+    writer.execute("INSERT INTO companies (name, ats_type, slug) VALUES ('Acme', 'greenhouse', 'acme')")
+    writer.commit()
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("INSERT INTO companies (name, ats_type, slug) VALUES ('Globex', 'lever', 'globex')")
+    reader = db.get_connection(path, read_only=True)
+    assert reader.execute("SELECT COUNT(*) FROM companies").fetchone()[0] == 1
+    reader.close()
+    writer.commit()
+    writer.close()
+
+
+def test_connections_wait_longer_than_sqlites_default_on_a_lock(tmp_path):
+    conn = db.get_connection(tmp_path / "t.db")
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == db.BUSY_TIMEOUT_SECONDS * 1000
+    conn.close()
+
+
+def _trim_job(conn, company_id, ext, *, seen, description="Long posting text."):
+    conn.execute(
+        "INSERT INTO jobs (company_id, external_id, title, description, last_seen)"
+        " VALUES (?, ?, 'Software Engineer', ?, datetime('now', ?))",
+        (company_id, ext, description, seen),
+    )
+    return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+
+def test_trim_old_descriptions_blanks_only_long_unseen_untracked_postings(conn):
+    conn.execute("INSERT INTO companies (name, ats_type, slug) VALUES ('Acme', 'greenhouse', 'acme')")
+    conn.execute("INSERT INTO companies (name, ats_type, slug) VALUES ('Globex', 'manual', 'globex')")
+    board, manual = (r[0] for r in conn.execute("SELECT id FROM companies ORDER BY id"))
+    old = _trim_job(conn, board, "old", seen="-45 days")
+    recent = _trim_job(conn, board, "recent", seen="-5 days")
+    tracked = _trim_job(conn, board, "tracked", seen="-45 days")
+    judged = _trim_job(conn, board, "judged", seen="-45 days")
+    by_hand = _trim_job(conn, manual, "hand", seen="-45 days")
+    db.create_application(conn, tracked)
+    conn.execute("UPDATE jobs SET fit_verdict = 'skip', fit_note = 'n' WHERE id = ?", (judged,))
+    conn.commit()
+
+    assert db.trim_old_descriptions(conn, 30) == 1
+    text = dict(conn.execute("SELECT id, description FROM jobs").fetchall())
+    assert text[old] is None
+    assert all(text[j] == "Long posting text." for j in (recent, tracked, judged, by_hand))
+    assert db.trim_old_descriptions(conn, 30) == 0  # nothing left to do
+
+
+def test_trim_old_descriptions_is_off_at_zero(conn):
+    conn.execute("INSERT INTO companies (name, ats_type, slug) VALUES ('Acme', 'greenhouse', 'acme')")
+    job = _trim_job(conn, 1, "old", seen="-400 days")
+    conn.commit()
+    assert db.trim_old_descriptions(conn, 0) == 0
+    assert conn.execute("SELECT description FROM jobs WHERE id = ?", (job,)).fetchone()[0]

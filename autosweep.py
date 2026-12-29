@@ -52,12 +52,25 @@ def _recommend(conn, profile: dict, run_id: int) -> dict | None:
         return None
 
 
+def _trim_descriptions(conn, profile: dict) -> None:
+    """Blank long-delisted postings' descriptions; never fatal."""
+    days = (profile.get("maintenance") or {}).get("trim_descriptions_after_days", 0)
+    if not days:
+        return
+    try:
+        count = db.trim_old_descriptions(conn, days)
+        print(f"Trimmed {count} descriptions of postings unseen for {days}+ days.", flush=True)
+    except Exception as exc:
+        print(f"Description trim failed: {exc}", flush=True)
+
+
 def main() -> None:
     started = datetime.now(timezone.utc)
     print(f"=== autosweep {started.isoformat(timespec='seconds')} ===", flush=True)
     profile = sweep.load_profile()
     conn = db.get_connection()
     try:
+        db.enable_wal(conn)
         db.init_db(conn)
         summary = sweep_and_rescore(conn, profile)
         print(sweep.format_summary(summary["sweep"]), flush=True)
@@ -69,6 +82,7 @@ def main() -> None:
         )
         if (profile.get("recommend") or {}).get("enabled"):
             print(recommend_run.format_summary(summary["recommend"]), flush=True)
+        _trim_descriptions(conn, profile)
         _email_sync(conn, profile)
         _contact_sync(conn, profile)
     finally:
