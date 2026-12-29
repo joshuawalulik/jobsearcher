@@ -448,6 +448,11 @@ def init_db(conn: sqlite3.Connection) -> None:
                 ON jobs(company_id, title, location, gate_reason)
                 WHERE gate_failed = 1
         """)
+    # The Rejected page lists each gate's first rows by company name; with
+    # companies readable in name order it stops after those rows.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_companies_name ON companies(name, id)"
+    )
     # Only a handful of jobs are ever dismissed, but without this the
     # Dismissed page and the Schedule tab (which counts the day's dismissals
     # on every 60-second reload) each scanned the whole jobs table for them.
@@ -843,24 +848,63 @@ def fetch_dismissed(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def fetch_rejected(
-    conn: sqlite3.Connection, company: str | None = None
-) -> list[sqlite3.Row]:
-    """Gate-rejected jobs with their stored reasons, for auditing.
+def fetch_rejected_groups(
+    conn: sqlite3.Connection,
+    gates: tuple[str, ...],
+    company: str | None = None,
+    per_gate: int = 100,
+) -> list[dict]:
+    """Gate-rejected jobs grouped by gate, biggest group first, for auditing.
+
+    Each group is {"gate", "total", "rows"}: the count of rejected jobs whose
+    stored reason names that gate, and the first per_gate of them by
+    company and title. A job failing several gates is in each of its
+    groups. Counting and cutting happen in SQL, so the page never reads
+    every rejected row.
 
     company, if given, is a case-insensitive substring filter on the
     company name ("why don't I see any Stripe jobs?").
     """
-    sql = """
-        SELECT j.id, j.title, j.location, j.gate_reason, c.name AS company
-        FROM jobs j JOIN companies c ON c.id = j.company_id
-        WHERE j.gate_failed = 1
-        """
-    params: list[str] = []
+    if not gates:
+        return []
+    # A reason string is "gate: ...; gate: ...", so a gate is named either at
+    # the very start or after a "; ".
+    names_gate = "(j.gate_reason LIKE ? OR j.gate_reason LIKE ?)"
+
+    def patterns(gate: str) -> list[str]:
+        return [f"{gate}: %", f"%; {gate}: %"]
+
+    where = "j.gate_failed = 1"
+    filter_params: list[str] = []
     if company:
-        sql += r" AND c.name LIKE ? ESCAPE '\'"
-        params = [_like_pattern(company)]
-    return conn.execute(sql + " ORDER BY c.name, j.title", params).fetchall()
+        where += r" AND c.name LIKE ? ESCAPE '\'"
+        filter_params = [_like_pattern(company)]
+    sums = ", ".join(f"SUM({names_gate})" for _ in gates)
+    totals = conn.execute(
+        f"SELECT {sums} FROM jobs j JOIN companies c ON c.id = j.company_id"  # nosec B608: fixed fragments, values bound
+        f" WHERE {where}",
+        [p for gate in gates for p in patterns(gate)] + filter_params,
+    ).fetchone()
+    groups = []
+    for gate, total in zip(gates, totals):
+        if not total:
+            continue
+        # Companies in name order on the outside and the rejected-jobs index
+        # (company, title) inside: rows arrive already sorted, so the read
+        # stops at per_gate instead of sorting the whole group.
+        rows = conn.execute(
+            f"""
+            SELECT j.id, j.title, j.location, j.gate_reason, c.name AS company
+            FROM companies c CROSS JOIN jobs j ON j.company_id = c.id
+            WHERE {where} AND {names_gate}
+            ORDER BY c.name, c.id, j.title
+            LIMIT ?
+            """,  # nosec B608: fixed fragments, values bound
+            filter_params + patterns(gate) + [per_gate],
+        ).fetchall()
+        groups.append({"gate": gate, "total": total, "rows": rows})
+    groups.sort(key=lambda group: -group["total"])
+    return groups
 
 
 def create_application(conn: sqlite3.Connection, job_id: int) -> int | None:

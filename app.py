@@ -32,6 +32,7 @@ import referral_watch
 import schedule
 import security
 from autosweep import sweep_and_rescore
+from scoring import gates
 from scoring.rescore import rescore_all
 from scoring.score import score_job
 from scrapers import common as scraper_common
@@ -1479,38 +1480,37 @@ def _editor_values() -> dict[str, object]:
     return values
 
 
-# Reasons are joined with "; ", but a location value can itself contain
-# "; " — only a fragment that opens with a gate-name prefix starts a new
-# reason.
-_GATE_PREFIX = re.compile(r"^[a-z][a-z-]*: ")
+_GATE_OPENERS = tuple(f"{name}: " for name in gates.GATE_NAMES)
 
 
-def _split_reasons(gate_reason: str) -> list[str]:
+def _reason_for(gate_reason: str, gate: str) -> str:
+    """One gate's reason out of a stored "gate: ...; gate: ..." string.
+
+    Reasons are joined with "; ", but a location value can itself contain
+    "; ", so only a fragment that opens with a gate name starts a new reason.
+    """
     reasons: list[str] = []
     for fragment in gate_reason.split("; "):
-        if _GATE_PREFIX.match(fragment) or not reasons:
+        if fragment.startswith(_GATE_OPENERS) or not reasons:
             reasons.append(fragment)
         else:
             reasons[-1] += "; " + fragment
-    return reasons
+    opener = f"{gate}: "
+    return next((r for r in reasons if r.startswith(opener)), gate_reason)
 
 
 def _rejected_groups(conn, q: str) -> list[dict]:
     # A job failing several gates appears under each — this is a per-gate
     # audit of reasons, not a partition of jobs.
-    by_gate: dict[str, list[dict]] = {}
-    for row in db.fetch_rejected(conn, q or None):
-        for reason in _split_reasons(row["gate_reason"] or ""):
-            gate = reason.split(":", 1)[0]
-            by_gate.setdefault(gate, []).append({**dict(row), "reason": reason})
-    return [
-        {
-            "gate": gate,
-            "total": len(rows),
-            "rows": rows[:REJECTED_ROWS_PER_GATE],
-        }
-        for gate, rows in sorted(by_gate.items(), key=lambda kv: -len(kv[1]))
-    ]
+    groups = db.fetch_rejected_groups(
+        conn, gates.GATE_NAMES, q or None, REJECTED_ROWS_PER_GATE
+    )
+    for group in groups:
+        group["rows"] = [
+            {**dict(row), "reason": _reason_for(row["gate_reason"] or "", group["gate"])}
+            for row in group["rows"]
+        ]
+    return groups
 
 
 @app.get("/rejected", response_class=HTMLResponse)

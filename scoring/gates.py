@@ -14,6 +14,20 @@ from scoring.text import contains_keyword, matching_keywords, required_experienc
 
 UTC_FORMAT = "%Y-%m-%d %H:%M:%S"  # matches SQLite datetime('now')
 
+# The name each gate's reason opens with ("location: ..."), in the order
+# check_gates runs them. Anything that groups stored reasons by gate reads
+# this list, so a new gate must be added here.
+GATE_NAMES = (
+    "excluded-title",
+    "location",
+    "work-type",
+    "clearance",
+    "company snoozed",
+    "age",
+    "experience",
+    "delisted",
+)
+
 # Posting work type is inferred from explicit markers in the location
 # string (checked in this order; "NYC or Remote" reads as remote, the
 # most permissive claim). Conflicts are asymmetric on purpose: a hybrid
