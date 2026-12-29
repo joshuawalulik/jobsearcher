@@ -21,6 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import db
 import outreach
+import recommend_run
 import referral_watch
 import schedule
 from profile_io import PROFILE_PATH
@@ -69,7 +70,11 @@ mcp = MCPServer(
         "prep session in chat or when the user says a block is done. Never "
         "log a block the user didn't do. When the user says a whole day was "
         "lost to travel, illness or a holiday, call excuse_day with that "
-        "reason instead of logging blocks: the day shows but isn't scored."
+        "reason instead of logging blocks: the day shows but isn't scored.\n\n"
+        "Recommendations: list_recommendations shows the jobs the latest "
+        "sweep put forward to apply to, with the reason and caveats for "
+        "each, and what it held back. It is read-only: staging a job is "
+        "the user's click on the Matches page."
     ),
 )
 
@@ -104,6 +109,36 @@ def list_considering_jobs() -> list[dict]:
         ]
     finally:
         conn.close()
+
+
+@mcp.tool()
+def list_recommendations() -> dict:
+    """The latest sweep's recommended jobs, best first, and what it held back.
+
+    Each recommended job has its score, the reason it is listed, caveats to
+    know first, any second opinion (fit_verdict) and its status: open,
+    staged (already on the tracker), dismissed or gone (no longer a match).
+    The list is built by fixed rules after each sweep; it never changes a
+    score. Read-only: nothing here tracks or stages a job.
+    """
+    conn = _connect()
+    try:
+        latest = recommend_run.listing(conn)
+    finally:
+        conn.close()
+    if latest is None:
+        return {"run": None, "recommended": [], "held": []}
+    keep = ("job_id", "rank", "score", "company", "title", "location", "url",
+            "reason", "caveats", "is_new", "fit_verdict", "status")
+    return {
+        "run": {"id": latest["run"]["id"], "finished_at": latest["run"]["finished_at"]},
+        "recommended": [{k: r[k] for k in keep} for r in latest["recommended"]],
+        "held": [
+            {"job_id": r["job_id"], "score": r["score"], "company": r["company"],
+             "title": r["title"], "reason": r["reason"]}
+            for r in latest["held"]
+        ],
+    }
 
 
 @mcp.tool()

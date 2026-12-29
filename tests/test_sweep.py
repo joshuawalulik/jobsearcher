@@ -226,3 +226,19 @@ def test_sweep_and_rescore_records_run(conn, monkeypatch):
     assert (row["companies"], row["jobs_seen"], row["jobs_new"]) == (2, 7, 3)
     assert json.loads(row["errors"]) == ["Acme: boom"]
     assert (row["rescore_total"], row["rescore_passed"], row["rescore_rejected"]) == (0, 0, 0)
+
+
+def test_load_profile_rereads_a_changed_file(tmp_path):
+    path = tmp_path / "profile.yaml"
+    path.write_text("gates:\n  allowed_locations: [Remote]\n")
+    first = sweep.load_profile(path)
+    assert first == {"gates": {"allowed_locations": ["Remote"]}}
+    path.write_text("gates:\n  allowed_locations: [Remote, New York]\n")
+    assert sweep.load_profile(path)["gates"]["allowed_locations"] == ["Remote", "New York"]
+
+
+def test_load_profile_hands_out_copies(tmp_path):
+    path = tmp_path / "profile.yaml"
+    path.write_text("gates:\n  allowed_locations: [Remote]\n")
+    sweep.load_profile(path)["gates"]["allowed_locations"].append("Mars")
+    assert sweep.load_profile(path)["gates"]["allowed_locations"] == ["Remote"]

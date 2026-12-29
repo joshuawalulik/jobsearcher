@@ -260,3 +260,55 @@ _TIERED = (
 )
 def test_preferred_years_never_set_the_floor(text, years):
     assert required_experience_years(text) == years
+
+
+# --- speed shortcuts: they may only ever skip work, never change an answer ---
+
+
+@pytest.mark.parametrize(
+    "text, keyword",
+    [
+        # Ignoring case, these four characters match a plain ASCII letter,
+        # so the lowercase pre-check must not rule them out.
+        ("SECUR\u0130TY CLEARANCE required", "security clearance"),
+        ("secur\u0131ty clearance", "security clearance"),
+        ("\u017fecurity clearance", "security clearance"),
+        ("\u212aotlin services", "kotlin"),
+        ("TOP   SECRET-CLEARANCE", "top secret clearance"),
+    ],
+)
+def test_precheck_never_hides_a_match(text, keyword):
+    from scoring.text import keyword_pattern
+
+    assert keyword_pattern(keyword).search(text)  # the pattern's own answer
+    assert contains_keyword(text, keyword)
+
+
+def test_non_ascii_keyword_still_matches():
+    assert contains_keyword("Wir suchen eine BÜRO Leitung", "büro")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "5+ years of experience, or 2-4 years of relevant experience. 10 yrs experience.",
+        "1.5+ years experience; v2.5 years ago we had 3 years of experience",
+        "Minimum 5 years of software development. At least 3 years building web apps.",
+        "6+ years building products, with at least 1-2 years in software",
+        "no numbers here at all, only years of experience",
+        "2026 was founded 12 years ago. 401k after 3 years. 18 years of age.",
+        "",
+    ],
+)
+def test_digit_jumping_finds_what_finditer_finds(text):
+    from scoring import text as t
+
+    for pattern in (t._YEARS_PATTERN, t._YEARS_OF_ENGINEERING_PATTERN):
+        fast = [(m.span(), m.groups()) for m in t._matches_from_digits(pattern, text)]
+        slow = [(m.span(), m.groups()) for m in pattern.finditer(text)]
+        assert fast == slow
+
+
+def test_years_in_capitals_still_read():
+    assert required_experience_years("5+ YEARS OF EXPERIENCE REQUIRED") == 5
+    assert required_experience_years("3+ YRS EXPERIENCE") == 3

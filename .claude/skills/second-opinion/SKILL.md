@@ -30,6 +30,12 @@ Hard rules:
 - Otherwise: `python -m fit_notes list [N]`. It lists the best undecided
   matches with no opinion yet, above `second_opinion.min_score`, and N
   defaults to `second_opinion.batch_size` in profile.yaml.
+  Jobs on the latest sweep's recommendation list come first, marked
+  `(recommended)`: those are the ones the user is about to be asked to
+  stage, so judge them before anything else.
+- After a sweep, or when asked to judge the recommendations:
+  `python -m fit_notes list --recommended` lists only those. When it says
+  nothing is waiting, stop: the list is already judged.
 
 ## 2. Read what you judge against
 
@@ -89,6 +95,11 @@ The note is what the user reads in the report, so write it for them:
   score misleads if it does.
 - Quote the posting for anything surprising. Under about 120 words.
 - No em dashes, no hype.
+
+Each save re-screens the latest recommendation list and prints its new
+count: a `skip` takes the job off the list and the next one moves up, so
+after saving, run `python -m fit_notes list --recommended` again and
+judge any job that moved onto the list, until nothing is waiting.
 
 Saving again replaces the earlier opinion, so re-judge a job when its
 description changes or the user disputes the call.

@@ -25,7 +25,9 @@ import db
 import demo
 import email_sync
 import outreach
+import apply_run
 import profile_io
+import recommend_run
 import referral_watch
 import schedule
 import security
@@ -383,8 +385,20 @@ def _feed_context(
     }
 
 
+def _recommended(conn, run_id: int | None = None, flash: dict | None = None) -> dict:
+    """The recommendation block: one sweep run's list, the latest by default."""
+    rec = recommend_run.listing(conn, run_id)
+    if rec is not None:
+        rec["when"] = _utc(rec["run"]["finished_at"]).astimezone().strftime("%a %b %-d, %-I:%M %p")
+        rec["open"] = [r for r in rec["recommended"] if r["status"] == "open"]
+        for run in rec["runs"]:
+            run["when"] = _utc(run["finished_at"]).astimezone().strftime("%b %-d, %-I:%M %p")
+    return {"rec": rec, "rec_flash": flash}
+
+
 def _sweep_context(conn) -> dict:
     return {
+        **_recommended(conn),
         "last_sweep": _last_sweep(conn),
         "last_run": _last_run(conn),
         "next_sweep": next_sweep_label(datetime.now()),
@@ -579,6 +593,70 @@ async def sweep_now(request: Request, conn=Depends(get_db)):
         {**_feed_context(conn, q, message, view),
          **_sweep_context(conn)},
     )
+
+
+# --- recommendations ---------------------------------------------------------
+
+
+def _stage_args() -> dict:
+    """Where staging writes and whether it may ask a board. The demo has
+    no Applications folder and never reaches a real board, so there a
+    staged job is tracked and nothing else."""
+    if demo.ENABLED:
+        return {"root": None, "fetch": None}
+    return {"root": apply_run.applications_dir(load_profile(PROFILE_PATH))}
+
+
+def _recommended_response(request, conn, *, run=None, flash=None, staged=(), dismissed=None):
+    events = {}
+    if staged:
+        events["jobStaged"] = list(staged)
+    if dismissed is not None:
+        events["jobDismissed"] = dismissed
+    return templates.TemplateResponse(
+        request, "_recommended.html", _recommended(conn, run, flash),
+        headers={"HX-Trigger": json.dumps(events)} if events else None,
+    )
+
+
+@app.get("/recommended", response_class=HTMLResponse)
+def recommended_block(request: Request, run: int | None = None, conn=Depends(get_db)):
+    """The block for one sweep run (an earlier run's list is history)."""
+    return _recommended_response(request, conn, run=run)
+
+
+@app.post("/recommended/stage-all", response_class=HTMLResponse)
+def recommended_stage_all(request: Request, conn=Depends(get_db)):
+    """Stage every open job on the latest list; refusals are listed, not fatal."""
+    result = recommend_run.stage_all(conn, load_profile(PROFILE_PATH), **_stage_args())
+    count = len(result["staged"])
+    flash = {
+        "message": f"Staged {count} job{'s' if count != 1 else ''} into Considering.",
+        "refused": list(result["refused"].values()),
+    }
+    return _recommended_response(request, conn, flash=flash, staged=result["staged"])
+
+
+@app.post("/recommended/{job_id}/stage", response_class=HTMLResponse)
+def recommended_stage(
+    job_id: int, request: Request, run: int | None = None, conn=Depends(get_db)
+):
+    """Track one job into Considering and create its role folder."""
+    try:
+        recommend_run.stage(conn, load_profile(PROFILE_PATH), job_id, **_stage_args())
+    except recommend_run.Refused as err:
+        return PlainTextResponse(err.reason, status_code=409)
+    return _recommended_response(request, conn, run=run, staged=[job_id])
+
+
+@app.post("/recommended/{job_id}/dismiss", response_class=HTMLResponse)
+def recommended_dismiss(
+    job_id: int, request: Request, run: int | None = None, conn=Depends(get_db)
+):
+    """The normal job dismiss (restorable on /dismissed), from the list."""
+    if not db.dismiss_job(conn, job_id):
+        raise HTTPException(status_code=404, detail=f"no job with id {job_id}")
+    return _recommended_response(request, conn, run=run, dismissed=job_id)
 
 
 def _app_dict(row) -> dict:

@@ -134,6 +134,15 @@ nothing in the ranking path, and guarded by a test that asserts the order
 and scores don't move. The LLM's judgment is stored as data you can
 disagree with, not baked into what you see.
 
+**Recommendations after each sweep** — Every sweep and rescore ends by
+building a short list of undecided matches worth applying to, shown on the
+feed with one-click staging (a tracker card plus the role folder, after a
+check that the posting is still up). Pure rules in `recommend.py` hold a
+job back with its reason shown: a repost of a role already tracked, a
+senior title, a labor-certification ad, too many office days, pay under
+the floor. A saved second opinion of skip can hold a job back or label a
+row, but never ranks one. Thresholds live in `profile.yaml`.
+
 **Analytics** — Read-only SQL over your own funnel: reached-stage
 conversions, reply rate by score band, outcomes by resume version, the
 applied-within-48h effect, and which keywords correlate with advancing.

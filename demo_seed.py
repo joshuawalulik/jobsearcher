@@ -30,6 +30,7 @@ import yaml
 
 import db
 import email_sync
+import recommend_run
 from scoring.rescore import rescore_all
 
 ROOT = Path(__file__).parent
@@ -621,6 +622,10 @@ def build(out_path: Path, anchor: date, slot: int = 1) -> dict:
         _seed_contacts(conn, _load("people.yaml"), apps, clock)
         _seed_sweep_runs(conn, clock, sweeps, len(companies))
         _seed_schedule(conn, script, clock, excused)
+        # The newest run's recommendation list, from the real rules.
+        last_run = db.last_sweep_run(conn)
+        recommend_run.build(conn, profile, last_run["id"], today=anchor)
+        conn.execute("UPDATE recommendations SET created_at = ?", (last_run["finished_at"],))
         last_sync = sweeps[-1] + timedelta(minutes=5, seconds=40)
         _insert(conn, "app_state", key="last_email_sync", value=clock.utc(last_sync))
         conn.commit()

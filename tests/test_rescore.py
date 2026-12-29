@@ -133,3 +133,44 @@ def test_real_profile_yaml_drives_gates_and_scoring(conn):
     assert summary["total"] == 2
     assert summary["passed"] == 1
     assert summary["rejected"] == 1
+
+
+def _stored(conn):
+    return [
+        tuple(row) for row in conn.execute(
+            "SELECT id, gate_failed, gate_reason, score, score_breakdown FROM jobs ORDER BY id"
+        )
+    ]
+
+
+def test_second_rescore_writes_nothing(conn, profile):
+    insert_job(conn, "j-pass")
+    insert_job(conn, "j-reject", location="Berlin")
+    rescore_all(conn, profile, now=NOW)
+    before, writes = _stored(conn), conn.total_changes
+    summary = rescore_all(conn, profile, now=NOW)
+    assert conn.total_changes == writes  # unchanged results are not rewritten
+    assert _stored(conn) == before
+    assert (summary["total"], summary["passed"], summary["rejected"]) == (2, 1, 1)
+
+
+def test_changed_profile_rewrites_only_what_changed(conn, profile):
+    insert_job(conn, "j-pass")
+    insert_job(conn, "j-reject", location="Berlin")
+    rescore_all(conn, profile, now=NOW)
+    writes = conn.total_changes
+    profile["gates"]["allowed_locations"].append("Berlin")
+    rescore_all(conn, profile, now=NOW)
+    assert conn.total_changes == writes + 1
+    assert [row[1] for row in _stored(conn)] == [0, 0]
+
+
+def test_reads_in_chunks_cover_every_job(conn, profile, monkeypatch):
+    from scoring import rescore
+
+    monkeypatch.setattr(rescore, "_CHUNK", 2)
+    for n in range(5):
+        insert_job(conn, f"j-{n}", location="Berlin" if n % 2 else "New York, NY")
+    summary = rescore_all(conn, profile, now=NOW)
+    assert (summary["total"], summary["passed"], summary["rejected"]) == (5, 3, 2)
+    assert all(row[1] is not None for row in _stored(conn))
