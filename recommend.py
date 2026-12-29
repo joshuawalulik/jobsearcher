@@ -439,7 +439,7 @@ def office_reason(job: Mapping, cfg: Mapping) -> str | None:
     limit = cfg.get("max_office_days", 0)
     days = office_days(job["description"])
     if limit and days is not None and days > limit:
-        return f"{days} days a week in the office (limit {limit})"
+        return f"asks for {days} days a week in the office; you allow up to {limit}"
     return None
 
 

@@ -162,7 +162,7 @@ def test_body_wording_that_contradicts_the_title_holds():
 
 def test_office_days_over_the_limit_hold_and_at_the_limit_are_a_caveat():
     five = judge(job(description=BODY + "\nIn the office 5 days a week."))
-    assert five.reason == "5 days a week in the office (limit 4)"
+    assert five.reason == "asks for 5 days a week in the office; you allow up to 4"
     four = judge(job(description=BODY + "\nIn the office 4 days a week."))
     assert four.decision == recommend.RECOMMEND
     assert "4 days a week in the office" in four.caveats
