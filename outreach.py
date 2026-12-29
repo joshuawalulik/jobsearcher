@@ -9,6 +9,7 @@ return a human-readable reason.
 import re
 from collections import Counter
 from datetime import date, timedelta
+from functools import lru_cache
 from typing import Mapping
 
 import db
@@ -55,7 +56,8 @@ def iso_date(value: str | date) -> str:
     return _to_date(value).isoformat()
 
 
-def _strip_key(name: str, suffixes: list[str]) -> str:
+@lru_cache(maxsize=4096)
+def _strip_key(name: str, suffixes: tuple[str, ...]) -> str:
     key = re.sub(r"['’]", "", name.lower())
     key = re.sub(r"[^\w\s&]", " ", key)
     key = " ".join(key.split())
@@ -67,22 +69,43 @@ def _strip_key(name: str, suffixes: list[str]) -> str:
     return key
 
 
+@lru_cache(maxsize=8)
+def _alias_keys(
+    suffixes: tuple[str, ...], aliases: tuple[tuple[str, ...], ...]
+) -> dict[str, str]:
+    """Every alias's stripped key -> its group's canonical key.
+
+    The first group that lists a key wins, as when the groups were walked
+    in order on every call.
+    """
+    table: dict[str, str] = {}
+    for group in aliases:
+        if not group:
+            continue
+        canonical = _strip_key(group[0], suffixes)
+        for alias in group:
+            table.setdefault(_strip_key(alias, suffixes), canonical)
+    return table
+
+
 def company_key(name: str | None, cfg: Mapping) -> str:
     """Comparable form of a company name, '' for a blank one.
 
     Each company_aliases entry is a list whose first item is the canonical
     name. Aliases are checked before and after suffix stripping, so an alias
     can be written the way a posting spells it.
+
+    The stripped names and the alias table are remembered (keyed on the
+    name and on the config values themselves, so a changed profile never
+    reads a stale answer): one Contacts page asks this several thousand
+    times, and redoing the regex work each time was most of the page.
     """
     if not name or not name.strip():
         return ""
-    suffixes = cfg.get("company_suffixes") or []
+    suffixes = tuple(cfg.get("company_suffixes") or ())
     key = _strip_key(name, suffixes)
-    for group in cfg.get("company_aliases") or []:
-        keys = {_strip_key(alias, suffixes) for alias in group}
-        if key in keys:
-            return _strip_key(group[0], suffixes)
-    return key
+    aliases = tuple(tuple(group) for group in cfg.get("company_aliases") or ())
+    return _alias_keys(suffixes, aliases).get(key, key)
 
 
 def same_company(a: str | None, b: str | None, cfg: Mapping) -> bool:

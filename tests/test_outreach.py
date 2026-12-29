@@ -1288,3 +1288,13 @@ def test_standing_referral_is_editable_and_stored_as_a_flag():
             {"standing_referral": value}, "2026-03-02", CFG,
         )
         assert fields == {"standing_referral": stored}
+
+
+def test_company_key_follows_the_config_it_is_given():
+    # The key work is remembered between calls; a different profile must
+    # still get its own answer.
+    assert outreach.company_key("ACME Holdings", CFG) == "acme corp"
+    assert outreach.company_key("ACME Holdings", {**CFG, "company_aliases": []}) == "acme holdings"
+    assert outreach.company_key("Initech Group", CFG) == "initech"
+    assert outreach.company_key("Initech Group", {**CFG, "company_suffixes": []}) == "initech group"
+    assert outreach.company_key("Anything", {"company_aliases": [[]]}) == "anything"

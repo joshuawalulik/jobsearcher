@@ -390,3 +390,32 @@ def test_rejected_read_stays_on_its_index(conn):
     conn.set_trace_callback(None)
     plan = conn.execute("EXPLAIN QUERY PLAN " + ran[-1]).fetchall()
     assert any("COVERING INDEX idx_jobs_rejected" in row["detail"] for row in plan)
+
+
+def _plan_of(conn, call) -> str:
+    ran = []
+    conn.set_trace_callback(ran.append)
+    call()
+    conn.set_trace_callback(None)
+    return " | ".join(
+        row["detail"]
+        for statement in ran
+        for row in conn.execute("EXPLAIN QUERY PLAN " + statement).fetchall()
+    )
+
+
+def test_dismissed_reads_stay_on_their_index(conn):
+    # A handful of jobs are dismissed; without the index both reads walked
+    # every job row (about 1.5 seconds each on the real database, and the
+    # Schedule tab asks every 60 seconds).
+    assert "idx_jobs_dismissed" in _plan_of(conn, lambda: db.fetch_dismissed(conn, 10))
+    plan = _plan_of(
+        conn, lambda: db.fetch_schedule_activity(conn, "2026-01-01", "2026-01-07")
+    )
+    assert "idx_jobs_dismissed" in plan
+    assert "SCAN jobs" not in plan
+
+
+def test_tracked_lookup_uses_the_applications_index(conn):
+    plan = _plan_of(conn, lambda: db.count_matches(conn, undecided=True))
+    assert "idx_applications_job" in plan

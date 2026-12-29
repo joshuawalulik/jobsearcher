@@ -25,7 +25,47 @@ def keyword_pattern(keyword: str) -> re.Pattern:
     return re.compile(f"{prefix}{body}{suffix}", re.IGNORECASE)
 
 
+# The patterns above open with a lookbehind, so the regex engine has no
+# literal to jump to and tries every character: about 0.2 ms per keyword on
+# a long description, which across 57,000 postings was most of a rescore.
+# A plain substring test on lowercased text answers "can't possibly match"
+# a hundred times faster, and the pattern still decides every real match.
+#
+# Lowercasing must never hide a match the pattern would find. Ignoring case,
+# an ASCII letter also matches these four characters, so they are mapped to
+# that letter first (lower() alone turns the dotted capital I into two
+# characters and leaves the other three as they are).
+_CASE_EXTRAS = re.compile("[\u0130\u0131\u017f\u212a]")
+_CASE_EXTRAS_MAP = str.maketrans(
+    {"\u0130": "i", "\u0131": "i", "\u017f": "s", "\u212a": "k"}
+)
+
+
+@lru_cache(maxsize=8)
+def _folded(text: str) -> str:
+    if _CASE_EXTRAS.search(text):
+        text = text.translate(_CASE_EXTRAS_MAP)
+    return text.lower()
+
+
+@lru_cache(maxsize=1024)
+def _needle(keyword: str) -> str | None:
+    """A lowercase substring any match of keyword must contain, or None.
+
+    The longest whitespace-separated part: the pattern needs every part
+    verbatim. Keywords with non-ASCII characters get no shortcut, since
+    their case rules aren't covered by _folded.
+    """
+    parts = keyword.split()
+    if not parts or not keyword.isascii():
+        return None
+    return max(parts, key=len).lower()
+
+
 def contains_keyword(text: str, keyword: str) -> bool:
+    needle = _needle(keyword)
+    if needle is not None and needle not in _folded(text):
+        return False
     return bool(keyword_pattern(keyword).search(text))
 
 
@@ -200,15 +240,45 @@ def _is_sub_requirement(text: str, start: int) -> bool:
     )
 
 
+_DIGIT = re.compile(r"\d")
+
+
+def _matches_from_digits(pattern: re.Pattern, text: str):
+    """pattern.finditer(text) for a pattern whose matches all start at a digit.
+
+    Both years patterns open with lookbehinds, so finditer tries them at
+    every character. Jumping from digit to digit gives the same matches in
+    the same order (leftmost first, never overlapping) several times faster.
+    """
+    end = 0
+    for digit in _DIGIT.finditer(text):
+        start = digit.start()
+        if start < end:
+            continue
+        match = pattern.match(text, start)
+        if match:
+            end = match.end()
+            yield match
+
+
+def _mentions_years(text: str) -> bool:
+    """False when neither years pattern can match: no "year" or "yr" at all."""
+    folded = _folded(text)
+    return "year" in folded or "yr" in folded
+
+
 def _years_of_engineering(text: str) -> list[float]:
     """Requirement-shaped engineering years, leaving out sub-requirements."""
     return [
         float(next(group for group in m.groups() if group))
-        for m in _YEARS_OF_ENGINEERING_PATTERN.finditer(text)
+        for m in _matches_from_digits(_YEARS_OF_ENGINEERING_PATTERN, text)
         if not _is_sub_requirement(text, m.start())
     ]
 
 
+# One posting's years are read three times in a rescore (the experience
+# gate, the score penalty, seniority); the small cache makes that once.
+@lru_cache(maxsize=8)
 def required_experience_years(text: str) -> int | float | None:
     """The lowest years-of-experience bar in the text, or None if absent.
 
@@ -238,11 +308,13 @@ def required_experience_years(text: str) -> int | float | None:
     Whole-number bars come back as int so stored reasons read "5 years",
     not "5.0 years"; fractional bars ("1.5+ years") stay float.
     """
+    if not _mentions_years(text):
+        return None
     years: list[float] = []
     general: list[float] = []
     preferred = _preferred_spans(text)
     wished: list[tuple[float, bool]] = []
-    for m in _YEARS_PATTERN.finditer(text):
+    for m in _matches_from_digits(_YEARS_PATTERN, text):
         value = float(m.group(1))
         is_general = not _TECH_SCOPED_PATTERN.match(text[m.end():])
         if preferred and _in_spans(preferred, m.start()):

@@ -3,6 +3,8 @@
 Run as: python -m scrapers.sweep
 """
 
+import copy
+import os
 import time
 from pathlib import Path
 
@@ -16,9 +18,30 @@ PROFILE_PATH = Path(__file__).parent.parent / "config" / "profile.yaml"
 ADAPTERS = {mod.ATS_TYPE: mod for mod in (greenhouse, lever, ashby, eightfold)}
 
 
+# libyaml's parser reads the profile about ten times faster than the pure
+# Python one and builds the same values (same safe constructor).
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+# path -> ((mtime_ns, size), parsed profile). The web app asks for the
+# profile once or twice on every request; parsing it each time was 0.1 to
+# 0.25 s of every page. A changed file (the Profile page, an editor, a
+# session) has a new mtime or size and is read again.
+_profile_cache: dict[str, tuple[tuple[int, int], dict]] = {}
+
+
 def load_profile(path: Path = PROFILE_PATH) -> dict:
-    with open(path) as f:
-        return yaml.safe_load(f)
+    """The parsed profile, re-read only when the file has changed.
+
+    Every caller gets its own copy, so one that edits its dict can't
+    change what the next caller sees.
+    """
+    stat = os.stat(path)
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _profile_cache.get(str(path))
+    if cached is None or cached[0] != stamp:
+        with open(path) as f:
+            cached = (stamp, yaml.load(f, Loader=_SafeLoader))  # nosec B506: a safe loader either way
+        _profile_cache[str(path)] = cached
+    return copy.deepcopy(cached[1])
 
 
 def sync_companies(conn, companies: list[dict]) -> None:

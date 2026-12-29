@@ -380,6 +380,18 @@ def init_db(conn: sqlite3.Connection) -> None:
                 ON jobs(company_id, title, location, gate_reason)
                 WHERE gate_failed = 1
         """)
+    # Only a handful of jobs are ever dismissed, but without this the
+    # Dismissed page and the Schedule tab (which counts the day's dismissals
+    # on every 60-second reload) each scanned the whole jobs table for them.
+    if {"dismissed", "dismissed_at"} <= job_columns:
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_jobs_dismissed
+                ON jobs(dismissed_at) WHERE dismissed = 1
+        """)
+    # "Is this job tracked?" is asked once per feed row and per counted job.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_applications_job ON applications(job_id)"
+    )
 
 
 def _migrate_companies_check(conn: sqlite3.Connection) -> None:
