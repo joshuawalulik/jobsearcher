@@ -15,7 +15,6 @@ import functools
 import json
 from datetime import date, datetime
 
-import yaml
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -25,6 +24,7 @@ import recommend_run
 import referral_watch
 import schedule
 from profile_io import PROFILE_PATH
+from scrapers.sweep import load_profile
 
 mcp = MCPServer(
     "jobsearcher",
@@ -214,9 +214,14 @@ def _contact_tool(fn):
     return mcp.tool()(explained)
 
 
+def _profile() -> dict:
+    # Asked for on every call, so a profile edit applies without restarting
+    # the server; load_profile parses the file again only when it changed.
+    return load_profile(PROFILE_PATH)
+
+
 def _outreach_cfg() -> dict:
-    # Read per call so profile edits apply without restarting the server.
-    return yaml.safe_load(PROFILE_PATH.read_text())["outreach"]
+    return _profile()["outreach"]
 
 
 def _open_companies(conn, cfg: dict) -> set[str]:
@@ -225,8 +230,7 @@ def _open_companies(conn, cfg: dict) -> set[str]:
 
 
 def _years_cfg() -> dict:
-    profile = yaml.safe_load(PROFILE_PATH.read_text())
-    return profile["scoring"]["seniority"]["years_to_level"]
+    return _profile()["scoring"]["seniority"]["years_to_level"]
 
 
 def _today() -> str:
@@ -529,7 +533,7 @@ def weekly_summary(week_of: str | None = None) -> dict:
 
 
 def _schedule_cfg() -> dict:
-    return yaml.safe_load(PROFILE_PATH.read_text())["schedule"]
+    return _profile()["schedule"]
 
 
 def _schedule_day(conn, cfg: dict, day: str) -> dict:

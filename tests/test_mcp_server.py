@@ -412,3 +412,15 @@ def test_all_tools_are_exposed_and_existing_ones_remain():
         "contacts_for_job", "link_contact_to_job", "weekly_summary",
         "list_referral_watch", "list_recommendations", "today_plan", "log_block", "excuse_day",
     }
+
+
+def test_profile_sections_follow_the_file_without_a_restart(tmp_path, monkeypatch):
+    # The server stays up for days; an edit to the profile has to reach the
+    # next tool call even though the parsed file is kept between calls.
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("outreach: {reply_days: 3}\nschedule: {blocks: []}\n")
+    monkeypatch.setattr(mcp_server, "PROFILE_PATH", profile)
+    assert mcp_server._outreach_cfg() == {"reply_days": 3}
+    assert mcp_server._schedule_cfg() == {"blocks": []}
+    profile.write_text("outreach: {reply_days: 10}\nschedule: {blocks: []}\n")
+    assert mcp_server._outreach_cfg() == {"reply_days": 10}
