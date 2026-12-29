@@ -84,7 +84,12 @@ def _folder_matches(folder: str, company: str) -> bool:
     return len(f) < len(c) and len(cw) == 1 and c.startswith(f)
 
 
-def find_company_dir(root: Path, company: str) -> Path:
+def company_names(conn) -> list[str]:
+    """Every company the database knows, for find_company_dir's others."""
+    return [row["name"] for row in conn.execute("SELECT name FROM companies")]
+
+
+def find_company_dir(root: Path, company: str, others: list[str] | tuple = ()) -> Path:
     """The existing folder for a company, tolerating name variants.
 
     A folder matches when its name and the company's agree once case,
@@ -93,16 +98,23 @@ def find_company_dir(root: Path, company: str) -> Path:
     otherwise the shortest matching name does (the oldest folders tend
     to be the informal short names). _archive and hidden folders are
     skipped. Falls back to a new folder named after the company.
+
+    others is the names of the other known companies: a folder that is
+    exactly one of theirs is never lent out as a variant, so 'Acme
+    Street' gets its own folder beside an 'ACME' that is another
+    company's.
     """
     norm = "".join(_words(company))
+    theirs = {"".join(_words(name)) for name in others} - {norm, ""}
     exact, candidates = [], []
     if root.exists() and norm:
         for d in root.iterdir():
             if not d.is_dir() or d.name.startswith((".", "_")):
                 continue
-            if "".join(_words(d.name)) == norm:
+            folder_norm = "".join(_words(d.name))
+            if folder_norm == norm:
                 exact.append(d)
-            elif _folder_matches(d.name, company):
+            elif folder_norm not in theirs and _folder_matches(d.name, company):
                 candidates.append(d)
     if exact or candidates:
         return min(exact or candidates, key=lambda d: len(d.name))
@@ -166,7 +178,7 @@ def start_job(conn, job_id: int, root: Path) -> dict:
         )
         conn.commit()
 
-    company_dir = find_company_dir(root, row["company"])
+    company_dir = find_company_dir(root, row["company"], company_names(conn))
     folder = company_dir / _safe_name(row["title"])
     folder.mkdir(parents=True, exist_ok=True)
     breakdown = ""
@@ -216,7 +228,7 @@ def role_folder(conn, app_id: int, root: Path) -> Path | None:
     ).fetchone()
     if row is None:
         return None
-    company_dir = find_company_dir(root, row["company"])
+    company_dir = find_company_dir(root, row["company"], company_names(conn))
     if not company_dir.is_dir():
         return None
     found = sorted(company_dir.rglob(f"job_{app_id}.md"))

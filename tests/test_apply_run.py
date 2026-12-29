@@ -322,3 +322,30 @@ def test_a_build_records_its_version_until_the_application_is_in(conn, tmp_path)
     apply_run.mark_applied(conn, [app_id])
     resume_build.record_version(yaml_path, "Joshua_Walulik_Resume_Acme_v3", conn)
     assert _version_of(conn, app_id) == "Acme_v2"
+
+
+def test_another_companys_own_folder_is_never_lent_out(tmp_path):
+    # 'ACME' is a whole leading word of 'Acme Street', so the variant rule
+    # alone would hand that folder (and its version counter) over.
+    (tmp_path / "ACME").mkdir()
+    assert apply_run.find_company_dir(tmp_path, "Acme Street") == tmp_path / "ACME"
+    known = ["ACME", "Acme Street", "Globex"]
+    assert apply_run.find_company_dir(tmp_path, "Acme Street", known) == tmp_path / "Acme Street"
+    # The folder's own company still gets it, and so does a real variant
+    # of a name nobody else holds.
+    assert apply_run.find_company_dir(tmp_path, "Acme", known) == tmp_path / "ACME"
+    (tmp_path / "globex").mkdir()
+    assert apply_run.find_company_dir(tmp_path, "Globex Corp", ["ACME", "Globex Corp"]) == tmp_path / "globex"
+
+
+def test_start_job_keeps_lookalike_companies_apart(conn, tmp_path):
+    conn.execute("INSERT INTO companies (id, name, ats_type, slug) VALUES (2, 'Acme Street', 'greenhouse', 'acmestreet')")
+    conn.execute(
+        """INSERT INTO jobs (id, company_id, external_id, title, url, score, gate_failed, dismissed, description)
+           VALUES (9, 2, 'j9', 'Engineer 9', 'https://acmestreet.example/9', 45, 0, 0, 'JD text')""")
+    conn.commit()
+    first = apply_run.start_job(conn, 1, root=tmp_path)
+    (first["folder"] / "Joshua_Walulik_Resume_Acme_v1.pdf").write_text("x")
+    second = apply_run.start_job(conn, 9, root=tmp_path)
+    assert second["folder"] == tmp_path / "Acme Street" / "Engineer 9"
+    assert second["basename"] == "Joshua_Walulik_Resume_AcmeStreet_v1"
