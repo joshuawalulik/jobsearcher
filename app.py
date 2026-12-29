@@ -66,6 +66,7 @@ def init_db_when_free(
     while True:
         conn = db.get_connection()
         try:
+            db.enable_wal(conn)
             db.init_db(conn)
             return
         except sqlite3.OperationalError as exc:

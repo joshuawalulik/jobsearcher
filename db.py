@@ -315,6 +315,12 @@ _CONTACT_FIELDS = (
 )
 
 
+# How long a connection waits on another writer before giving up with
+# 'database is locked'. SQLite's own default is 5 seconds, which a rescore
+# or a sweep's writes used to outlast.
+BUSY_TIMEOUT_SECONDS = 30
+
+
 def get_connection(
     db_path: Path = DB_PATH, *, check_same_thread: bool = True,
     read_only: bool = False, must_exist: bool = False,
@@ -329,14 +335,59 @@ def get_connection(
         mode = "ro" if read_only else "rw"
         conn = sqlite3.connect(
             f"{db_path.resolve().as_uri()}?mode={mode}", uri=True,
-            check_same_thread=check_same_thread,
+            check_same_thread=check_same_thread, timeout=BUSY_TIMEOUT_SECONDS,
         )
     else:
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(db_path, check_same_thread=check_same_thread)
+        conn = sqlite3.connect(
+            db_path, check_same_thread=check_same_thread, timeout=BUSY_TIMEOUT_SECONDS,
+        )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+def enable_wal(conn: sqlite3.Connection) -> str:
+    """Switch this database file to write-ahead logging; returns the mode
+    now in force.
+
+    With the default rollback journal a writer blocks every reader, so
+    pages hung while a sweep or a rescore wrote. In WAL mode readers keep
+    reading the last committed state while one writer writes. The mode is
+    stored in the file, so every later connection gets it; calling this
+    again is a no-op. It is called for the everyday database only: a demo
+    sandbox is a plain copy of one file, and WAL keeps recent writes in a
+    second file beside it.
+    """
+    return conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+
+
+def trim_old_descriptions(conn: sqlite3.Connection, days: int) -> int:
+    """Blank the description of postings last seen more than `days` ago.
+
+    Descriptions are most of the file, and a posting that left its board
+    weeks ago is never read again: it is gate-rejected as delisted and no
+    page shows its text. Kept whole: any job with an application, manual
+    jobs (never swept, so last_seen is just when they were made), and
+    jobs with a second opinion, whose note quotes the posting. A relisted
+    posting gets its text back from the sweep that sees it. days <= 0
+    switches this off. Returns how many were blanked.
+    """
+    if days <= 0:
+        return 0
+    cur = conn.execute(
+        """
+        UPDATE jobs SET description = NULL
+        WHERE description IS NOT NULL AND description <> ''
+          AND last_seen < datetime('now', ?)
+          AND fit_verdict IS NULL
+          AND company_id NOT IN (SELECT id FROM companies WHERE ats_type = 'manual')
+          AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = jobs.id)
+        """,
+        (f"-{int(days)} days",),
+    )
+    conn.commit()
+    return cur.rowcount
 
 
 def init_db(conn: sqlite3.Connection) -> None:

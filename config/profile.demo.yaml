@@ -273,6 +273,12 @@ second_opinion:        # /second-opinion skill: written fit verdicts beside the 
   batch_size: 10       # jobs read per run when no number is given
   min_score: 30        # undecided matches below this aren't queued
 
+maintenance:           # housekeeping at the end of each scheduled sweep
+  # Blank the description of postings not seen on their board for this
+  # many days (tracked, manual and second-opinion jobs keep theirs; a
+  # relisted posting gets its text back). 0 = keep everything.
+  trim_descriptions_after_days: 30
+
 recommend:             # after each sweep: a short list of jobs worth applying to
   # Rules are in recommend.py and never touch scores, gates or the feed's
   # order. The list draws from every undecided match, best score first;
