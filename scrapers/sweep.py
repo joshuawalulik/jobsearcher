@@ -162,9 +162,13 @@ def run(conn, profile: dict) -> dict:
 
     total_seen = total_new = 0
     errors: list[str] = []
+    waited = 0.0
+    took: list[tuple[float, str]] = []  # (seconds, company) per board
     for i, company in enumerate(active):
         if i > 0:
             time.sleep(delay)
+            waited += delay
+        board_started = time.monotonic()
         try:
             seen, new = sweep_company(
                 conn, company, user_agent=user_agent, timeout=timeout, scraper_cfg=scraper_cfg
@@ -187,8 +191,26 @@ def run(conn, profile: dict) -> dict:
             msg = f"{company['name']}: unexpected error: {exc}"
             print(f"  {msg}")
             errors.append(msg)
+        took.append((time.monotonic() - board_started, company["name"]))
 
-    return {"companies": len(active), "seen": total_seen, "new": total_new, "errors": errors}
+    return {
+        "companies": len(active), "seen": total_seen, "new": total_new, "errors": errors,
+        # Where the sweep's time went: the polite pause between boards, the
+        # boards themselves, and the slowest few by name.
+        "wait_seconds": round(waited, 1),
+        "fetch_seconds": round(sum(seconds for seconds, _ in took), 1),
+        "slowest": [(name, round(seconds, 1)) for seconds, name in sorted(took, reverse=True)[:3]],
+    }
+
+
+def format_timing(summary: dict) -> str:
+    """One line on where a sweep's time went."""
+    slowest = ", ".join(f"{name} {seconds:.1f}s" for name, seconds in summary.get("slowest") or [])
+    line = (
+        f"boards {summary.get('fetch_seconds', 0):.0f}s, "
+        f"pauses between boards {summary.get('wait_seconds', 0):.0f}s"
+    )
+    return f"{line}; slowest: {slowest}" if slowest else line
 
 
 def format_summary(summary: dict) -> str:

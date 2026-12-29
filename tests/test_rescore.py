@@ -76,7 +76,7 @@ def test_scores_passing_job_and_stores_breakdown(conn, profile):
     insert_job(conn, "j-pass")
     summary = rescore_all(conn, profile, now=NOW)
     assert summary == {
-        "total": 1, "passed": 1, "rejected": 0, "rejections_by_gate": {},
+        "total": 1, "passed": 1, "rejected": 0, "skipped": 0, "rejections_by_gate": {},
     }
     row = conn.execute("SELECT * FROM jobs").fetchone()
     assert row["gate_failed"] == 0
@@ -174,3 +174,80 @@ def test_reads_in_chunks_cover_every_job(conn, profile, monkeypatch):
     summary = rescore_all(conn, profile, now=NOW)
     assert (summary["total"], summary["passed"], summary["rejected"]) == (5, 3, 2)
     assert all(row[1] is not None for row in _stored(conn))
+
+
+# --- long-delisted jobs are skipped -----------------------------------------
+
+def _seen(conn, external_id, days_ago):
+    conn.execute(
+        "UPDATE jobs SET last_seen = datetime(?, ?) WHERE external_id = ?",
+        (NOW.strftime("%Y-%m-%d %H:%M:%S"), f"-{days_ago} days", external_id),
+    )
+    conn.commit()
+
+
+def _skipping(profile, skip_days=30, gate_days=2):
+    profile = {**profile, "gates": {**profile["gates"], "delisted_after_days": gate_days}}
+    profile["maintenance"] = {"rescore_skip_unseen_days": skip_days}
+    return profile
+
+
+def test_rescore_skips_long_delisted_jobs_but_still_counts_them(conn, profile):
+    profile = _skipping(profile)
+    insert_job(conn, "old"); _seen(conn, "old", 45)
+    insert_job(conn, "recent"); _seen(conn, "recent", 10)
+    insert_job(conn, "live"); _seen(conn, "live", 0)
+    first = rescore_all(conn, profile, now=NOW)  # nothing stored yet, so nothing to skip
+    assert first["skipped"] == 0 and first["rejected"] == 2
+    stale = "delisted: frozen marker"
+    conn.execute("UPDATE jobs SET gate_reason = ? WHERE external_id IN ('old', 'recent')", (stale,))
+    conn.commit()
+
+    summary = rescore_all(conn, profile, now=NOW)
+    assert summary["skipped"] == 1
+    assert (summary["total"], summary["passed"], summary["rejected"]) == (3, 1, 2)
+    assert summary["rejections_by_gate"]["delisted"] == 2
+    reasons = dict(conn.execute("SELECT external_id, gate_reason FROM jobs").fetchall())
+    assert reasons["old"] == stale                      # left alone
+    assert reasons["recent"].startswith("delisted: last seen")  # still refreshed
+
+
+def test_skip_is_off_without_the_setting_or_the_delisted_gate(conn, profile):
+    insert_job(conn, "old"); _seen(conn, "old", 45)
+    on = _skipping(profile)
+    rescore_all(conn, on, now=NOW)
+    assert rescore_all(conn, on, now=NOW)["skipped"] == 1
+    assert rescore_all(conn, _skipping(profile, skip_days=0), now=NOW)["skipped"] == 0
+    # Gate switched off: the job must be re-read, and it passes again.
+    off = rescore_all(conn, _skipping(profile, gate_days=0), now=NOW)
+    assert off["skipped"] == 0 and off["passed"] == 1
+
+
+def test_a_longer_delisted_gate_outranks_the_skip_setting(conn, profile):
+    insert_job(conn, "old"); _seen(conn, "old", 45)
+    rescore_all(conn, _skipping(profile), now=NOW)
+    summary = rescore_all(conn, _skipping(profile, skip_days=30, gate_days=60), now=NOW)
+    assert summary["skipped"] == 0 and summary["passed"] == 1
+
+
+def test_tracked_and_relisted_jobs_are_never_skipped(conn, profile):
+    profile = _skipping(profile)
+    insert_job(conn, "tracked"); _seen(conn, "tracked", 45)
+    insert_job(conn, "back"); _seen(conn, "back", 45)
+    rescore_all(conn, profile, now=NOW)
+    job_id = conn.execute("SELECT id FROM jobs WHERE external_id = 'tracked'").fetchone()[0]
+    db.create_application(conn, job_id)
+    _seen(conn, "back", 0)  # a sweep saw it again
+    summary = rescore_all(conn, profile, now=NOW)
+    assert summary["skipped"] == 0
+    rows = {r["external_id"]: r for r in conn.execute("SELECT * FROM jobs")}
+    assert rows["tracked"]["score"] is not None   # tracked jobs keep a fresh score
+    assert rows["back"]["gate_failed"] == 0
+
+
+def test_never_scored_jobs_are_read_even_when_long_unseen(conn, profile):
+    # NULL gate columns must not fall through the skip filter.
+    insert_job(conn, "new-but-old"); _seen(conn, "new-but-old", 45)
+    summary = rescore_all(conn, _skipping(profile), now=NOW)
+    assert (summary["total"], summary["skipped"], summary["rejected"]) == (1, 0, 1)
+    assert conn.execute("SELECT gate_failed FROM jobs").fetchone()[0] == 1

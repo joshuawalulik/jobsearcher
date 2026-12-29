@@ -242,3 +242,21 @@ def test_load_profile_hands_out_copies(tmp_path):
     path.write_text("gates:\n  allowed_locations: [Remote]\n")
     sweep.load_profile(path)["gates"]["allowed_locations"].append("Mars")
     assert sweep.load_profile(path)["gates"]["allowed_locations"] == ["Remote"]
+
+
+def test_format_timing_names_the_slowest_boards():
+    line = sweep.format_timing({
+        "fetch_seconds": 75.4, "wait_seconds": 236.0,
+        "slowest": [("Acme", 12.2), ("Globex", 9.0)],
+    })
+    assert line == "boards 75s, pauses between boards 236s; slowest: Acme 12.2s, Globex 9.0s"
+    assert sweep.format_timing({}) == "boards 0s, pauses between boards 0s"
+
+
+def test_timed_logs_each_step_as_it_ends(capsys):
+    import autosweep
+    timings = {}
+    assert autosweep._timed("rescore", lambda: 7, timings, lambda r: f"{r} skipped") == 7
+    out = capsys.readouterr().out
+    assert out.startswith("  time: rescore ") and out.rstrip().endswith("(7 skipped)")
+    assert "rescore" in timings

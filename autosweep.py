@@ -8,6 +8,7 @@ The rescore is not optional: the matches feed only shows scored jobs, so
 a sweep without a rescore leaves new postings invisible.
 """
 
+import time
 from datetime import datetime, timezone
 
 import contact_sync
@@ -16,6 +17,24 @@ import email_sync
 import recommend_run
 from scoring.rescore import rescore_all
 from scrapers import sweep
+
+
+def _timed(label: str, step, timings: dict | None = None, detail=None):
+    """Run one step and log how long it took, as soon as it ends.
+
+    Printed per step, not as one closing line, so a run that hangs still
+    shows in sweep.log which steps finished and how long each took.
+    """
+    started = time.monotonic()
+    try:
+        result = step()
+    finally:
+        seconds = round(time.monotonic() - started, 1)
+        if timings is not None:
+            timings[label] = seconds
+    extra = detail(result) if detail else ""
+    print(f"  time: {label} {seconds:.1f}s" + (f" ({extra})" if extra else ""), flush=True)
+    return result
 
 
 def sweep_and_rescore(conn, profile: dict) -> dict:
@@ -27,8 +46,12 @@ def sweep_and_rescore(conn, profile: dict) -> dict:
     or failed; it never fails the sweep).
     """
     started = datetime.now(timezone.utc)
-    swept = sweep.run(conn, profile)
-    rescored = rescore_all(conn, profile, now=datetime.now(timezone.utc))
+    timings: dict[str, float] = {}
+    swept = _timed("sweep", lambda: sweep.run(conn, profile), timings, sweep.format_timing)
+    rescored = _timed(
+        "rescore", lambda: rescore_all(conn, profile, now=datetime.now(timezone.utc)), timings,
+        lambda r: f"{r.get('skipped', 0)} long-delisted jobs skipped",
+    )
     run_id = db.record_sweep_run(
         conn,
         started_at=started.strftime("%Y-%m-%d %H:%M:%S"),
@@ -40,7 +63,8 @@ def sweep_and_rescore(conn, profile: dict) -> dict:
         rescore_passed=rescored["passed"],
         rescore_rejected=rescored["rejected"],
     )
-    return {"sweep": swept, "rescore": rescored, "recommend": _recommend(conn, profile, run_id)}
+    recommended = _timed("recommendations", lambda: _recommend(conn, profile, run_id), timings)
+    return {"sweep": swept, "rescore": rescored, "recommend": recommended, "timings": timings}
 
 
 def _recommend(conn, profile: dict, run_id: int) -> dict | None:
@@ -82,12 +106,14 @@ def main() -> None:
         )
         if (profile.get("recommend") or {}).get("enabled"):
             print(recommend_run.format_summary(summary["recommend"]), flush=True)
-        _trim_descriptions(conn, profile)
-        _email_sync(conn, profile)
-        _contact_sync(conn, profile)
+        _timed("description trim", lambda: _trim_descriptions(conn, profile))
+        _timed("email sync", lambda: _email_sync(conn, profile))
+        _timed("contact mail sync", lambda: _contact_sync(conn, profile))
     finally:
         conn.close()
-    _pull_dependency_bump()
+    _timed("dependency pull", _pull_dependency_bump)
+    total = (datetime.now(timezone.utc) - started).total_seconds()
+    print(f"  time: whole run {int(total // 60)}m {int(total % 60):02d}s", flush=True)
 
 
 def _email_sync(conn, profile: dict) -> None:

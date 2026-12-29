@@ -244,6 +244,10 @@ maintenance:           # housekeeping at the end of each scheduled sweep
   # many days (tracked, manual and second-opinion jobs keep theirs; a
   # relisted posting gets its text back). 0 = keep everything.
   trim_descriptions_after_days: 30
+  # The rescore leaves alone postings already rejected as delisted and
+  # unseen for this many days (never tracked or hand-added ones). Their
+  # stored reason stops refreshing its day count. 0 = rescore everything.
+  rescore_skip_unseen_days: 30
 
 recommend:             # after each sweep: a short list of jobs worth applying to
   # Rules are in recommend.py and never touch scores, gates or the feed's
