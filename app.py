@@ -1243,6 +1243,27 @@ def contact_seen(contact_id: int, conn=Depends(get_db)):
     return Response(status_code=200, headers=_CONTACTS_CHANGED)
 
 
+@app.post("/contacts/{contact_id}/replied")
+def contact_replied(contact_id: int, conn=Depends(get_db)) -> Response:
+    """Due today's "I replied": log an answer the mail sync can't see."""
+    row = db.get_contact(conn, contact_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"no contact with id {contact_id}")
+    inbound = [i["channel"] for i in db.fetch_interactions(conn, contact_id)
+               if i["direction"] == "in"]
+    try:
+        entry, fields = outreach.plan_quick_reply(
+            row, _today(), _outreach_cfg(), inbound[-1] if inbound else None
+        )
+    except ValueError as exc:
+        return PlainTextResponse(str(exc), status_code=409, headers=_CONTACTS_CHANGED)
+    db.add_interaction(
+        conn, contact_id, entry["date"], entry["channel"], entry["direction"], entry["summary"]
+    )
+    db.update_contact(conn, contact_id, **fields)
+    return Response(status_code=200, headers=_CONTACTS_CHANGED)
+
+
 @app.post("/contacts/{contact_id}/restore")
 def contact_restore(contact_id: int, conn=Depends(get_db)) -> Response:
     row = db.get_contact(conn, contact_id)

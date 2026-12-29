@@ -330,6 +330,56 @@ def apply_interaction(
     return {**fields, **status_change(contact, next_status, day, cfg)}
 
 
+def awaiting_your_reply(contact: Mapping) -> bool:
+    """They wrote and the ball is with you: a new-message flag, or a reply
+    with no next step. The two inbound reasons attention_reason opens with."""
+    if contact["new_message"]:
+        return True
+    return contact["status"] == "Replied" and not (contact["next_step"] or "").strip()
+
+
+QUICK_REPLY_SUMMARY = "Replied (marked from Due today, text not saved)"
+
+
+def plan_quick_reply(
+    contact: Mapping, on_date: str | date, cfg: Mapping,
+    last_inbound_channel: str | None = None,
+) -> tuple[dict, dict]:
+    """(interaction, fields) for "I replied": you answered them somewhere
+    the mail sync can't see, usually LinkedIn.
+
+    The entry goes on the channel they last wrote on, LinkedIn when that
+    isn't known. A lead you answer becomes a live thread the way one logged
+    by hand does: Replied, their message as last_reply, and no
+    date_contacted, so someone who wrote first stays out of the reply rate.
+    Anyone else follows apply_interaction. A blank next step is filled with
+    what the thread now waits on, since a Replied contact with none reads as
+    still owing an answer. Raises ValueError when nothing is waiting on you
+    or the contact is do-not-contact.
+    """
+    if not awaiting_your_reply(contact):
+        raise ValueError("Nothing from them is waiting on a reply")
+    day = _to_date(on_date)
+    if is_lead(contact):
+        fields = {
+            **status_change(contact, "Replied", day, cfg),
+            "last_reply": contact["new_message"] or day.isoformat(),
+            "new_message": None,
+        }
+    else:
+        fields = apply_interaction(contact, "out", day, cfg)
+    if not (fields.get("next_step", contact["next_step"]) or "").strip():
+        fields["next_step"] = f"Waiting on their reply (you answered {day:%b} {day.day})"
+    channel = (
+        last_inbound_channel if last_inbound_channel in db.INTERACTION_CHANNELS else "linkedin"
+    )
+    interaction = {
+        "date": day.isoformat(), "channel": channel, "direction": "out",
+        "summary": QUICK_REPLY_SUMMARY,
+    }
+    return interaction, fields
+
+
 def is_lead(contact: Mapping) -> bool:
     """Someone who found you on LinkedIn and you haven't engaged."""
     return contact["status"] == "Not started" and contact["source"] == "linkedin"
@@ -656,6 +706,7 @@ def contact_summary(
         "has_gmail_draft": bool(contact["gmail_draft_id"]),
         "standing_referral": bool(contact["standing_referral"]),
         "new_message": contact["new_message"],
+        "awaiting_your_reply": awaiting_your_reply(contact),
     }
 
 

@@ -28,7 +28,10 @@
         <td class="tt">{{ c.name or c.company }}</td>
         <td>{{ c.company or '—' }}{% if c.location %} <span class="contact-badge location">{{ c.location }}</span>{% endif %}</td>
         <td class="contact-due wrap">{{ c.needs_action }}</td>
-        <td class="num">{% if c.new_message %}<button class="restore" hx-post="/contacts/{{ c.contact_id }}/seen" hx-swap="none">Dismiss</button>{% endif %}</td>
+        <td class="num">
+          {% if c.awaiting_your_reply and not c.do_not_contact %}<button class="restore" hx-post="/contacts/{{ c.contact_id }}/replied" hx-swap="none" title="Log that you answered them, on LinkedIn or anywhere the mail sync can't see">I replied</button>{% endif %}
+          {% if c.new_message %}<button class="restore" hx-post="/contacts/{{ c.contact_id }}/seen" hx-swap="none">Dismiss</button>{% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>

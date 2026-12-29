@@ -407,7 +407,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .contact-table th:nth-child(4):not(:last-child) { width: 8%; }
 .contact-table th:nth-child(6) { width: 10%; }
 .contact-table th:nth-child(7) { width: 8%; }
-.contact-table th:nth-child(4):last-child { width: 150px; }
+.contact-table th:nth-child(4):last-child { width: 170px; }
 .contact-table th, .contact-table td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .contact-table td.wrap { white-space: normal; }
 .contact-table td.num { overflow: visible; }
