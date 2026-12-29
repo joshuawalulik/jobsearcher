@@ -335,14 +335,20 @@ def is_lead(contact: Mapping) -> bool:
     return contact["status"] == "Not started" and contact["source"] == "linkedin"
 
 
-def plan_inbound(contact: Mapping, on_date: str | date, cfg: Mapping) -> dict:
+def plan_inbound(
+    contact: Mapping, on_date: str | date, cfg: Mapping, auto_reply: bool = False
+) -> dict:
     """Fields to write for a message that arrived on its own.
 
     A lead stays a lead: their pitch isn't a reply, so no Replied status, no
     last_reply and no referral path. Everyone else follows apply_interaction.
     Either way the contact is flagged, except do-not-contact people and Skip.
+    An automatic reply (out of office) changes nothing: nobody wrote back,
+    so it is logged and the follow-up clock keeps running.
     """
     day = _to_date(on_date).isoformat()
+    if auto_reply:
+        return {}
     fields = {} if is_lead(contact) else apply_interaction(contact, "in", day, cfg)
     flag = not block_reason(contact["company"], contact["email"], cfg)
     if flag and contact["status"] != "Skip" and (contact["new_message"] or "") < day:
@@ -379,6 +385,29 @@ def match_contact(name: str, contacts: list[Mapping]) -> Mapping | None:
 
 def name_is_ambiguous(name: str, contacts: list[Mapping]) -> bool:
     return len(_name_matches(name, contacts)) > 1
+
+
+def auto_reply_reason(
+    subject: str | None, headers, auto_submitted: str | None, cfg: Mapping
+) -> str | None:
+    """Why a contact's mail is a machine's answer (out of office), or None.
+
+    Three signs, any one enough: the Auto-Submitted header saying
+    auto-replied (RFC 3834's word for a vacation responder; auto-generated
+    is left alone, since calendar invites carry it), a header from
+    auto_reply.headers, or a subject matching auto_reply.subjects.
+    """
+    if (auto_submitted or "").strip().lower().startswith("auto-replied"):
+        return "Auto-Submitted says auto-replied"
+    rules = cfg.get("auto_reply") or {}
+    present = {name.lower() for name in headers or []}
+    for header in rules.get("headers") or []:
+        if header.lower() in present:
+            return f"carries the {header} header"
+    for pattern in rules.get("subjects") or []:
+        if re.search(pattern, subject or "", re.IGNORECASE):
+            return f'subject matches "{pattern}"'
+    return None
 
 
 def ignored_lead(name: str, text: str, cfg: Mapping) -> str | None:

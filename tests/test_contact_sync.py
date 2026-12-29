@@ -22,6 +22,10 @@ PROFILE = {
         "lead_priority": "C",
         "ignore_names": ["Sam Spam"],
         "ignore_phrases": ["money back"],
+        "auto_reply": {
+            "subjects": ["^(automatic|auto)[- ]?reply", "^out of (the )?office"],
+            "headers": ["X-Autoreply"],
+        },
         "locations": [{"label": "NY", "words": ["Brooklyn"]}],
     },
     "outreach": {
@@ -42,10 +46,12 @@ def alert(name, text, subject="A role", msg_id="<1@x>", date="Mon, 09 Mar 2026 1
 
 
 def raw(sender, subject, body, msg_id="<1@x>", date="Mon, 09 Mar 2026 15:00:00 +0000",
-        to="alex@example.com"):
+        to="alex@example.com", headers=None):
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = sender, to, subject
     msg["Message-ID"], msg["Date"] = msg_id, date
+    for name, value in (headers or {}).items():
+        msg[name] = value
     msg.set_content(body)
     return msg.as_bytes()
 
@@ -242,6 +248,72 @@ def test_direct_mail_matches_the_exact_address_and_drops_quoted_history(conn, fo
     assert "old text" not in (folder / "pat-doe.md").read_text()
 
 
+def test_an_out_of_office_reply_is_logged_but_is_not_a_reply(conn, folder):
+    contact_id = contact(conn, status="Sent", email="pat@acme.example",
+                         date_contacted="2026-03-02")
+    mail = raw("Pat <pat@acme.example>", "Automatic reply: Role",
+               "I am out of the office until March 16.")
+    summary = run(conn, FakeIMAP(**{"in": [mail]}), folder)
+    row = db.get_contact(conn, contact_id)
+    assert (row["status"], row["last_reply"], row["new_message"]) == ("Sent", None, None)
+    entry = log_of(conn, contact_id)[0]
+    assert entry["direction"] == "in"
+    assert entry["summary"].startswith("Automatic reply, not counted as a reply")
+    assert "until March 16" in (folder / "pat-doe.md").read_text()
+    assert (summary["auto_replies"], summary["logged"]) == (1, 0)
+
+
+@pytest.mark.parametrize("headers", [
+    {"Auto-Submitted": "auto-replied"},
+    {"Auto-Submitted": "auto-replied; owner-email=pat@acme.example"},
+    {"X-Autoreply": "yes"},
+])
+def test_a_responder_header_marks_an_automatic_reply_whatever_the_subject(conn, folder, headers):
+    contact_id = contact(conn, status="Sent", email="pat@acme.example")
+    mail = raw("Pat <pat@acme.example>", "Re: Role", "Back next week.", headers=headers)
+    run(conn, FakeIMAP(**{"in": [mail]}), folder)
+    assert db.get_contact(conn, contact_id)["status"] == "Sent"
+
+
+@pytest.mark.parametrize("subject, headers", [
+    ("Re: Role", {}),
+    ("Re: Automatic reply: Role", {}),  # their typed answer in that thread
+    ("Invitation: intro call", {"Auto-Submitted": "auto-generated"}),
+    ("Re: Role", {"Auto-Submitted": "no"}),
+])
+def test_ordinary_mail_from_a_contact_still_counts_as_a_reply(conn, folder, subject, headers):
+    contact_id = contact(conn, status="Sent", email="pat@acme.example")
+    mail = raw("Pat <pat@acme.example>", subject, "Happy to talk.", headers=headers)
+    run(conn, FakeIMAP(**{"in": [mail]}), folder)
+    row = db.get_contact(conn, contact_id)
+    assert (row["status"], row["last_reply"], row["new_message"]) == (
+        "Replied", "2026-03-09", "2026-03-09"
+    )
+
+
+def test_without_the_setting_only_the_standard_header_marks_an_automatic_reply(conn, folder):
+    profile = {**PROFILE, "contact_sync": {
+        k: v for k, v in PROFILE["contact_sync"].items() if k != "auto_reply"
+    }}
+    first = contact(conn, status="Sent", email="pat@acme.example")
+    second = contact(conn, name="Sam Roe", status="Sent", email="sam@acme.example")
+    mails = [
+        raw("Pat <pat@acme.example>", "Automatic reply: Role", "Away.", "<1@x>"),
+        raw("Sam <sam@acme.example>", "Re: Role", "Away.", "<2@x>",
+            headers={"Auto-Submitted": "auto-replied"}),
+    ]
+    contact_sync.sync(conn, profile, imap=FakeIMAP(**{"in": mails}), now=NOW, folder=folder)
+    assert db.get_contact(conn, first)["status"] == "Replied"
+    assert db.get_contact(conn, second)["status"] == "Sent"
+
+
+def test_dry_run_says_an_automatic_reply_changes_nothing(conn, folder):
+    contact(conn, status="Sent", email="pat@acme.example")
+    mail = raw("Pat <pat@acme.example>", "Out of Office: Role", "Away.")
+    lines = contact_sync.dry_run(conn, PROFILE, FakeIMAP(**{"in": [mail]}), now=NOW)
+    assert "automatic reply" in lines[0] and "no status change" in lines[0]
+
+
 def test_sent_mail_moves_a_draft_to_sent_on_its_real_date(conn, folder):
     contact_id = contact(conn, status="Drafted", email="pat@acme.example", next_step="Send it")
     mail = raw("Alex <alex@example.com>", "Hello", "Hi Pat.", to="pat@acme.example")
@@ -311,6 +383,15 @@ def test_dry_run_writes_nothing(conn, folder):
     assert "ADD_LEAD" in lines[1]
     assert log_of(conn, contact_id) == []
     assert db.seen_contact_mail(conn) == set()
+
+
+def test_format_summary_counts_automatic_replies_apart():
+    summary = {"logged": 1, "leads": 0, "auto_replies": 2, "ignored": [], "refused": [],
+               "baseline": 0}
+    assert contact_sync.format_summary(summary) == (
+        "Contact mail: 1 logged, 0 new leads, "
+        "2 automatic replies logged without a status change."
+    )
 
 
 def test_format_summary_shows_what_happened():

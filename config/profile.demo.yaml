@@ -540,6 +540,18 @@ contact_sync:         # contacts' mail -> interaction log, after each autosweep
   digest_senders:
     - messaging-digest-noreply@linkedin.com
   lead_priority: C
+  # A machine's answer (out of office) is logged but isn't a reply: no
+  # status move, no last reply, no flag. Mail whose Auto-Submitted header
+  # says auto-replied counts too, whatever these lists hold.
+  auto_reply:
+    subjects:         # regex, case-blind, searched in the subject
+      - ^(automatic|auto)[- ]?reply
+      - ^out of (the )?office
+      - ^autoreply
+      - ^ooo\b
+    headers:          # header names only a responder sets
+      - X-Autoreply
+      - X-Autorespond
   # Paid job-search services and the like never become leads.
   ignore_names: []
   ignore_phrases:

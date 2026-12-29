@@ -147,7 +147,15 @@ def plan_message(msg: dict, source: str, contacts: list, cfg: dict) -> list[dict
         if contact is None:
             return []
         subject = email_sync._flat(msg["subject"])
-        return [_inbound_plan(msg, contact, "email", _summary(subject, text), text)]
+        plan = _inbound_plan(msg, contact, "email", _summary(subject, text), text)
+        auto = outreach.auto_reply_reason(
+            subject, msg.get("headers"), msg.get("auto_submitted"), cfg
+        )
+        if auto:
+            # Logged so the return date is on file, but nobody wrote back.
+            plan["auto_reply"] = auto
+            plan["summary"] = f"Automatic reply, not counted as a reply: {plan['summary']}"
+        return [plan]
     return [
         {
             "action": "log", "contact": by_email[addr], "direction": "out", "channel": "email",
@@ -212,7 +220,9 @@ def _apply(conn, plan: dict, msg: dict, cfg: dict, folder: Path) -> str | None:
     contact = plan["contact"]
     try:
         if plan["direction"] == "in":
-            fields = outreach.plan_inbound(contact, day, cfg)
+            fields = outreach.plan_inbound(
+                contact, day, cfg, auto_reply=bool(plan.get("auto_reply"))
+            )
         else:
             fields = outreach.apply_interaction(contact, "out", day, cfg)
     except ValueError as exc:
@@ -276,7 +286,10 @@ def sync(conn, profile: dict, *, secrets: dict | None = None, imap=None, now=Non
     own_imap = imap is None
     if own_imap:
         imap = email_sync._connect(profile["email"], secrets)
-    summary = {"logged": 0, "leads": 0, "ignored": [], "refused": [], "baseline": 0}
+    summary = {
+        "logged": 0, "leads": 0, "auto_replies": 0,
+        "ignored": [], "refused": [], "baseline": 0,
+    }
     outreach_cfg = profile["outreach"]
     try:
         contacts = db.fetch_contacts(conn, include_removed=True)
@@ -297,6 +310,8 @@ def sync(conn, profile: dict, *, secrets: dict | None = None, imap=None, now=Non
                     summary["refused"].append(refused)
                 elif plan["action"] == "add_lead":
                     summary["leads"] += 1
+                elif plan.get("auto_reply"):
+                    summary["auto_replies"] += 1
                 else:
                     summary["logged"] += 1
             # Digests from non-contacts plan nothing and leave no name behind.
@@ -322,6 +337,8 @@ def dry_run(conn, profile: dict, imap, *, days: int | None = None, now=None) -> 
             who = plan.get("name") or (plan["contact"]["name"] if plan.get("contact") else "")
             label = plan["action"].upper()
             detail = plan.get("reason") or f"{plan.get('direction')} {who}: {plan.get('summary')}"
+            if plan.get("auto_reply"):
+                detail += f" | automatic reply ({plan['auto_reply']}): no status change"
             extra = plan.get("fields") or {}
             if extra:
                 detail += f" | company={extra.get('company')} location={extra.get('location')}"
@@ -333,6 +350,8 @@ def format_summary(summary: dict) -> str:
     if summary["baseline"]:
         return f"Contact mail: {summary['baseline']} existing messages marked seen."
     parts = [f"Contact mail: {summary['logged']} logged, {summary['leads']} new leads"]
+    if summary.get("auto_replies"):
+        parts.append(f"{summary['auto_replies']} automatic replies logged without a status change")
     if summary["ignored"]:
         parts.append(f"{len(summary['ignored'])} ignored ({'; '.join(summary['ignored'])})")
     if summary["refused"]:

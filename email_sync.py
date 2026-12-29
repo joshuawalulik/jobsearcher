@@ -451,9 +451,10 @@ def _is_bulk(msg: email.message.Message) -> bool:
 
 def parse_message(uid: str, raw: bytes) -> dict:
     """Raw RFC822 bytes → {uid, from_name, from_addr, subject,
-    received_at, body, message_id, bulk, headers, to_addrs}. `headers`
-    is the names only, lowercased: enough to tell a bulk mail service's
-    send or a reply in a thread, and no header value is kept."""
+    received_at, body, message_id, bulk, headers, auto_submitted,
+    to_addrs}. `headers` is the names only, lowercased: enough to tell a
+    bulk mail service's send or a reply in a thread. The one header value
+    kept is Auto-Submitted, which says whether a machine answered."""
     msg = email.message_from_bytes(raw)
     from_name, from_addr = email.utils.parseaddr(_decode(msg.get("From")))
     received_at = None
@@ -474,6 +475,7 @@ def parse_message(uid: str, raw: bytes) -> dict:
         "message_id": (msg.get("Message-ID") or "").strip() or None,
         "bulk": _is_bulk(msg),
         "headers": sorted({name.lower() for name in msg.keys()}),
+        "auto_submitted": (msg.get("Auto-Submitted") or "").strip().lower() or None,
         "to_addrs": [
             addr.lower() for _, addr in email.utils.getaddresses(
                 [_decode(v) for v in (msg.get_all("To") or []) + (msg.get_all("Cc") or [])]
