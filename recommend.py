@@ -165,8 +165,7 @@ def req_tokens(job: Mapping) -> set[str]:
 def _same_link(a: str | None, b: str | None) -> bool:
     # The query string stays: many boards keep the posting's id there
     # ("careers/job/?gh_jid=8367902"), so dropping it merges every job.
-    clean = lambda u: (u or "").split("#")[0].strip().rstrip("/").lower()
-    return bool(clean(a)) and clean(a) == clean(b)
+    return bool(_clean_link(a)) and _clean_link(a) == _clean_link(b)
 
 
 _CAP = re.compile(
@@ -253,9 +252,7 @@ def _days_since(since: str | None, today: date) -> int | None:
         return None
 
 
-def same_role_reason(job: Mapping, apps: Sequence[Mapping], aliases: Mapping) -> str | None:
-    """A role already on the tracker under another posting: a repost of
-    an evergreen req, or the swept copy of a job added by hand."""
+def _same_role_app(job: Mapping, apps: Sequence[Mapping], aliases: Mapping) -> Mapping | None:
     title = normalize_title(job["title"])
     for app in apps:
         if app.get("job_id") == job.get("id"):
@@ -263,12 +260,37 @@ def same_role_reason(job: Mapping, apps: Sequence[Mapping], aliases: Mapping) ->
         if normalize_title(app["title"]) == title and outreach.same_company(
             job["company"], app["company"], aliases
         ):
-            since = f" since {app['since'][:10]}" if app.get("since") else ""
-            return (
-                f"same role as application {app['id']} "
-                f"({app['lane']}{since}): a repost or a second copy"
-            )
+            return app
     return None
+
+
+def _copy_app(job: Mapping, apps: Sequence[Mapping]) -> tuple[Mapping, str] | None:
+    """(application, how it matches) for the same posting under another row."""
+    tokens = req_tokens(job)
+    for app in apps:
+        if app.get("job_id") == job.get("id"):
+            continue
+        if _same_link(job.get("url"), app.get("url")):
+            return app, "the link matches"
+        shared = tokens & req_tokens(app)
+        if shared:
+            return app, f"requisition {sorted(shared)[0]} matches"
+    return None
+
+
+def _same_role_text(app: Mapping) -> str:
+    since = f" since {app['since'][:10]}" if app.get("since") else ""
+    return (
+        f"same role as application {app['id']} "
+        f"({app['lane']}{since}): a repost or a second copy"
+    )
+
+
+def same_role_reason(job: Mapping, apps: Sequence[Mapping], aliases: Mapping) -> str | None:
+    """A role already on the tracker under another posting: a repost of
+    an evergreen req, or the swept copy of a job added by hand."""
+    app = _same_role_app(job, apps, aliases)
+    return _same_role_text(app) if app else None
 
 
 def copy_reason(job: Mapping, apps: Sequence[Mapping]) -> str | None:
@@ -276,19 +298,96 @@ def copy_reason(job: Mapping, apps: Sequence[Mapping]) -> str | None:
     link or its requisition number matches a tracked job's, whatever
     the company and title say (a board's copy of a job added by hand,
     or one req listed under a parent company and its brand)."""
-    tokens = req_tokens(job)
+    found = _copy_app(job, apps)
+    if found is None:
+        return None
+    app, how = found
+    return f"same posting as application {app['id']} ({app['lane']}): {how}"
+
+
+def _clean_link(url: str | None) -> str:
+    return (url or "").split("#")[0].strip().rstrip("/").lower()
+
+
+def twin_index(apps: Sequence[Mapping], aliases: Mapping) -> dict:
+    """The tracked applications keyed for lookup, so a page of feed rows
+    costs one pass over them instead of one pass per row. The first
+    application in the list wins a key, as it does in the screens."""
+    roles: dict = {}
+    links: dict = {}
+    tokens: dict = {}
     for app in apps:
-        if app.get("job_id") == job.get("id"):
-            continue
-        if _same_link(job.get("url"), app.get("url")):
-            return f"same posting as application {app['id']} ({app['lane']}): the link matches"
-        shared = tokens & req_tokens(app)
-        if shared:
-            return (
-                f"same posting as application {app['id']} ({app['lane']}): "
-                f"requisition {sorted(shared)[0]} matches"
-            )
-    return None
+        company = outreach.company_key(app["company"], aliases)
+        if company:
+            roles.setdefault((company, normalize_title(app["title"])), app)
+        link = _clean_link(app.get("url"))
+        if link:
+            links.setdefault(link, app)
+        for token in req_tokens(app):
+            tokens.setdefault(token, app)
+    return {"roles": roles, "links": links, "tokens": tokens}
+
+
+def _twin(app: Mapping, kind: str, reason: str) -> dict:
+    return {
+        "app_id": app["id"], "lane": app["lane"], "since": app.get("since"),
+        "kind": kind, "reason": reason,
+    }
+
+
+def tracked_twin(
+    job: Mapping, apps: Sequence[Mapping], aliases: Mapping, index: dict | None = None
+) -> dict | None:
+    """The tracked application this posting repeats, for the feed's flag:
+    the same role (company and title) first, then the same posting (link
+    or requisition number). None when it repeats nothing. The feed shows
+    it and leaves the row where it ranks; only the recommendation list
+    holds such a job back.
+
+    With an index from twin_index the answer is looked up; it is only
+    for a job that has no application of its own, which is every row the
+    feed asks about.
+    """
+    if index is None:
+        app = _same_role_app(job, apps, aliases)
+        if app is not None:
+            return _twin(app, "role", _same_role_text(app))
+        found = _copy_app(job, apps)
+        if found is None:
+            return None
+        app, how = found
+    else:
+        company = outreach.company_key(job["company"], aliases)
+        app = index["roles"].get((company, normalize_title(job["title"]))) if company else None
+        if app is not None:
+            return _twin(app, "role", _same_role_text(app))
+        found = _indexed_copy(job, apps, index)
+        if found is None:
+            return None
+        app, how = found
+    return _twin(app, "posting", f"same posting as application {app['id']} ({app['lane']}): {how}")
+
+
+def _indexed_copy(job: Mapping, apps: Sequence[Mapping], index: dict):
+    """_copy_app's answer from the index: the earliest application in the
+    list that shares the link or a requisition number, link first within
+    one application."""
+    by_link = index["links"].get(_clean_link(job.get("url")))
+    shared = {
+        token: index["tokens"][token] for token in req_tokens(job) if token in index["tokens"]
+    }
+    if by_link is None and not shared:
+        return None
+    order = {id(app): position for position, app in enumerate(apps)}
+    best = None
+    if by_link is not None:
+        best = (order[id(by_link)], 0, by_link, "the link matches")
+    for app in {id(a): a for a in shared.values()}.values():
+        token = sorted(t for t in req_tokens(job) & req_tokens(app))[0]
+        candidate = (order[id(app)], 1, app, f"requisition {token} matches")
+        if best is None or candidate[:2] < best[:2]:
+            best = candidate
+    return best[2], best[3]
 
 
 def _cap_for(job: Mapping, cfg: Mapping, aliases: Mapping) -> tuple[int, int, str] | None:

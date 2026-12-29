@@ -442,3 +442,54 @@ def test_senior_signals_switch_off_at_zero():
     off = {**CFG, "senior_signals": {"pay_start": 0, "duty_min_hits": 0, "duty_phrases": ["mentor"], "years": 0}}
     body = "5+ years in a specialty. 3+ years of experience. You mentor and mentor. Pay $200,000 - $260,000."
     assert recommend.senior_notes(job(description=body), off, YEARS) == []
+
+
+# --- the feed's already-tracked flag ------------------------------------------
+
+
+def _twin(j, apps):
+    """Scan and lookup must give one answer."""
+    scanned = recommend.tracked_twin(j, apps, ALIASES)
+    looked_up = recommend.tracked_twin(j, apps, ALIASES, recommend.twin_index(apps, ALIASES))
+    assert scanned == looked_up
+    return scanned
+
+
+def test_twin_names_the_application_a_repost_repeats():
+    twin = _twin(job(title="backend  Engineer"), [app()])
+    assert twin == {
+        "app_id": 7, "lane": "applied", "since": "2026-03-01", "kind": "role",
+        "reason": "same role as application 7 (applied since 2026-03-01): "
+                  "a repost or a second copy",
+    }
+
+
+def test_twin_is_none_for_another_title_or_another_company():
+    assert _twin(job(title="Data Engineer"), [app()]) is None
+    assert _twin(job(title="Backend Engineer", company="Globex"), [app()]) is None
+    assert _twin(job(), []) is None
+
+
+def test_twin_finds_a_second_copy_by_link_or_requisition_number():
+    by_link = _twin(
+        job(url="https://example.com/jobs/88/"),
+        [app(title="Other", company="Globex", url="https://example.com/jobs/88")],
+    )
+    assert (by_link["kind"], by_link["reason"]) == (
+        "posting", "same posting as application 7 (applied): the link matches"
+    )
+    by_req = _twin(
+        job(url="https://boards.example.com/acme/jobs/R0139261"),
+        [app(title="Other", company="Globex", url="https://example.com/careers/R0139261/apply")],
+    )
+    assert by_req["reason"] == "same posting as application 7 (applied): requisition 0139261 matches"
+
+
+def test_twin_prefers_the_same_role_and_then_the_first_application_listed():
+    apps = [
+        app(id=9, title="Other", company="Globex", url="https://example.com/jobs/88"),
+        app(id=8, title="Software Engineer"),
+        app(id=7, title="Software Engineer", lane="rejected"),
+    ]
+    twin = _twin(job(url="https://example.com/jobs/88"), apps)
+    assert (twin["kind"], twin["app_id"]) == ("role", 8)

@@ -492,6 +492,8 @@ button.view-tab.active { background: var(--accent-soft); color: var(--accent); f
 .pill.status-excused { color: var(--muted); background: transparent; border: 1px solid var(--line); }
 .pill.fit-apply { background: var(--good-soft); color: var(--good); }
 .pill.fit-caveats { background: var(--line); color: var(--ink); }
+.pill.twin { color: var(--ink); background: transparent; border: 1px solid var(--line-strong); }
+.twin-note h3 .pill { margin-left: 6px; vertical-align: 1px; }
 .pill.fit-skip { color: var(--bad); background: transparent; border: 1px solid var(--line-strong); }
 .fit h3 .pill { margin-left: 6px; vertical-align: 1px; }
 .fit-note { white-space: pre-wrap; overflow-wrap: anywhere; }

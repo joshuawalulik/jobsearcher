@@ -28,6 +28,7 @@ import email_sync
 import outreach
 import apply_run
 import profile_io
+import recommend
 import recommend_run
 import referral_watch
 import schedule
@@ -329,17 +330,41 @@ def _matches(
     view: str = VIEW_DECIDE,
 ) -> list[dict]:
     """One page of the feed, with its badges."""
-    jobs = []
-    for row in db.fetch_matches(
-        conn, q, limit=FEED_PAGE, after=after, undecided=view != VIEW_ALL
-    ):
-        job = dict(row)
+    jobs = [
+        dict(row) for row in db.fetch_matches(
+            conn, q, limit=FEED_PAGE, after=after, undecided=view != VIEW_ALL
+        )
+    ]
+    _attach_twins(conn, jobs)  # reads the description, so before it goes
+    for job in jobs:
         job.pop("description")  # the report loads it on click
         breakdown = json.loads(job.pop("score_breakdown") or "null")
         job["strip"] = score_strip(breakdown)
-        jobs.append(job)
     _attach_contact_badges(conn, jobs)
     return jobs
+
+
+def _attach_twins(conn, jobs: list[dict]) -> None:
+    """Flag untracked postings that repeat a tracked application: a
+    repost of a role already applied to, or a board's copy of a job
+    added by hand. A flag only: the row keeps its score and its place."""
+    apps = index = None
+    cfg = _outreach_cfg()
+    for job in jobs:
+        job["twin"] = None
+        if job["tracked"]:
+            continue  # its own lane pill already says where it stands
+        if apps is None:
+            apps = [dict(r) for r in db.fetch_application_roles(conn)]
+            index = recommend.twin_index(apps, cfg)
+        twin = recommend.tracked_twin(job, apps, cfg, index)
+        if twin:
+            what = "Same role" if twin["kind"] == "role" else "Same posting"
+            when = f" {short_date(twin['since'])}" if twin["lane"] == "applied" and twin["since"] else ""
+            job["twin"] = {
+                "label": f"{what}: {twin['lane']}{when}",
+                "reason": twin["reason"][0].upper() + twin["reason"][1:],
+            }
 
 
 # Score-strip buckets; anything negative counts as penalty whatever its category.
@@ -521,6 +546,7 @@ def job_detail(job_id: int, request: Request, conn=Depends(get_db)):
         raise HTTPException(status_code=404, detail=f"no scored job with id {job_id}")
     job = dict(row)
     job["breakdown"] = json.loads(job["score_breakdown"]) if job["score_breakdown"] else None
+    _attach_twins(conn, [job])
     _attach_contact_badges(conn, [job])
     return templates.TemplateResponse(request, "_job_panel.html", {"job": job})
 
