@@ -169,6 +169,23 @@ class TestKeywords:
         assert rows == {"react": (1, 0), "typescript": (1, 1)}
 
 
+    def test_rows_keep_the_keyword_order_and_repeat_views_agree(self):
+        apps = [
+            make_app(1, lane="interviewing", description="Kafka, then React"),
+            make_app(2, lane="applied", applied_at="2026-07-02", description="react only"),
+        ]
+        events = [change(1, "considering", "applied"), change(1, "applied", "interviewing")]
+        reached = analytics.compute_reached(apps, events)
+        keywords = ["react", "sql", "kafka"]
+        first = analytics.keywords_that_advance(apps, reached, keywords)
+        assert first["rows"] == [
+            {"keyword": "react", "advanced": 1, "stalled": 1},
+            {"keyword": "kafka", "advanced": 1, "stalled": 0},
+        ]
+        # Answers are kept between views; a second view reads the same.
+        assert analytics.keywords_that_advance(apps, reached, keywords) == first
+
+
 # --- route tests -----------------------------------------------------------
 
 
