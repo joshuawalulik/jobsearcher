@@ -1,10 +1,17 @@
 """Sweep command: sync companies from profile.yaml, fetch boards, upsert jobs.
 
-Run as: python -m scrapers.sweep
+Run as: python -m scrapers.sweep                    every active board
+        python -m scrapers.sweep --company "Acme"   only the boards named
+                                                    (name or slug; repeatable)
+        python -m scrapers.sweep --list             show the watchlist, fetch nothing
+Add --rescore to score what the sweep brought in.
 """
 
+import argparse
 import copy
+import difflib
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -142,8 +149,37 @@ def sweep_company(
     return len(jobs), new
 
 
-def run(conn, profile: dict) -> dict:
-    """Sweep every active watchlist board into the given connection.
+class UnknownCompany(ValueError):
+    """--company named a board that isn't on the watchlist."""
+
+
+def pick_companies(active: list, wanted: list[str]) -> list:
+    """The watchlist rows the names ask for, in watchlist order. A name
+    matches a company's name, its slug, or 'ats/slug', whatever the
+    case. Raises UnknownCompany, with the closest names, for one that
+    matches nothing."""
+    chosen: dict[int, object] = {}
+    unknown: list[str] = []
+    for name in wanted:
+        key = name.strip().lower()
+        hits = [
+            c for c in active
+            if key in (c["name"].lower(), c["slug"].lower(), f"{c['ats_type']}/{c['slug']}".lower())
+        ]
+        if not hits:
+            near = difflib.get_close_matches(key, [c["name"].lower() for c in active], n=3)
+            names = [c["name"] for c in active if c["name"].lower() in near]
+            unknown.append(f"{name!r}" + (f" (closest: {', '.join(names)})" if names else ""))
+        for hit in hits:
+            chosen[hit["id"]] = hit
+    if unknown:
+        raise UnknownCompany("not on the watchlist: " + "; ".join(unknown))
+    return [c for c in active if c["id"] in chosen]
+
+
+def run(conn, profile: dict, only: list[str] | None = None) -> dict:
+    """Sweep every active watchlist board into the given connection, or
+    just the ones named in only (see pick_companies).
 
     Per-company progress goes to stdout (the launchd log); the returned
     summary dict {companies, seen, new, errors} is for callers that need
@@ -159,6 +195,8 @@ def run(conn, profile: dict) -> dict:
     active = conn.execute(
         "SELECT id, name, ats_type, slug FROM companies WHERE active = 1 ORDER BY name"
     ).fetchall()
+    if only:
+        active = pick_companies(active, only)
 
     total_seen = total_new = 0
     errors: list[str] = []
@@ -224,12 +262,53 @@ def format_summary(summary: dict) -> str:
     return line
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m scrapers.sweep",
+        description="Fetch the watchlist's job boards into the database.",
+    )
+    parser.add_argument(
+        "--company", action="append", metavar="NAME", default=[],
+        help="sweep only this board: a watchlist name, a slug or ats/slug (repeatable)",
+    )
+    parser.add_argument(
+        "--rescore", action="store_true",
+        help="rescore every job afterwards, so new postings are gated and scored",
+    )
+    parser.add_argument(
+        "--list", action="store_true", help="print the active watchlist and fetch nothing"
+    )
+    args = parser.parse_args(argv or [])
+
     profile = load_profile()
     conn = db.get_connection()
     db.init_db(conn)
-    print(format_summary(run(conn, profile)))
+    if args.list:
+        sync_companies(conn, profile.get("companies") or [])
+        for row in conn.execute(
+            "SELECT name, ats_type, slug FROM companies WHERE active = 1 ORDER BY name"
+        ):
+            print(f"  {row['name']}  ({row['ats_type']}/{row['slug']})")
+        return 0
+    try:
+        summary = run(conn, profile, only=args.company)
+    except UnknownCompany as exc:
+        print(f"  REFUSED: {exc}. Nothing was fetched; --list shows the names.", file=sys.stderr)
+        return 2
+    print(format_summary(summary))
+    if args.rescore:
+        from datetime import datetime, timezone
+
+        from scoring.rescore import rescore_all  # late: rescore imports this module
+        rescored = rescore_all(conn, profile, now=datetime.now(timezone.utc))
+        print(
+            f"Rescored {rescored['total']} jobs: {rescored['passed']} passed gates, "
+            f"{rescored['rejected']} rejected."
+        )
+    elif args.company and summary["new"]:
+        print("  New postings are unscored until the next rescore (--rescore does it now).")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(sys.argv[1:]))
