@@ -288,3 +288,28 @@ def test_delisted_gate_off_when_absent_zero_or_unverifiable(gates_cfg):
     gates_cfg["delisted_after_days"] = 2
     assert check_gates(job(), gates_cfg, now=NOW).passed  # no last_seen to check
     assert check_gates(job(last_seen="not-a-date"), gates_cfg, now=NOW).passed
+
+
+# --- gate names -------------------------------------------------------------
+
+def test_every_gate_reason_opens_with_its_listed_name(gates_cfg):
+    # The Rejected page groups stored reasons by these names; a gate missing
+    # from the list would be counted under no group.
+    from scoring.gates import GATE_NAMES
+
+    gates_cfg.update({
+        "work_type": {"mine": "remote", "reject_conflicts": True},
+        "snoozed_companies": ["Acme"],
+        "max_required_experience_years": 6,
+        "delisted_after_days": 2,
+    })
+    failing = job(
+        title="Staff Engineer",
+        location="Austin, TX (Hybrid)",
+        description="Requires 15+ years of experience and a top secret clearance.",
+        posted_at="2026-05-01 00:00:00",
+        last_seen="2026-07-01 00:00:00",
+        company="Acme",
+    )
+    reasons = check_gates(failing, gates_cfg, now=NOW).reasons
+    assert tuple(reason.split(": ", 1)[0] for reason in reasons) == GATE_NAMES

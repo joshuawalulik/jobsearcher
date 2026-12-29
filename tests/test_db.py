@@ -383,15 +383,75 @@ def test_known_email_uids_covers_suggestions_and_ignored(conn):
     assert db.known_email_uids(conn) == {"1", "2"}
 
 
-def test_rejected_read_stays_on_its_index(conn):
-    # Without the index this read walks every job row, descriptions included
-    # (14 seconds on the real database).
-    ran = []
-    conn.set_trace_callback(ran.append)
-    db.fetch_rejected(conn)
-    conn.set_trace_callback(None)
-    plan = conn.execute("EXPLAIN QUERY PLAN " + ran[-1]).fetchall()
-    assert any("COVERING INDEX idx_jobs_rejected" in row["detail"] for row in plan)
+def _reject(conn, company_id, title, reason, location="Austin, TX"):
+    conn.execute(
+        """INSERT INTO jobs (company_id, external_id, title, location,
+                             gate_failed, gate_reason, description)
+           VALUES (?, ?, ?, ?, 1, ?, 'long text')""",
+        (company_id, title, title, location, reason),
+    )
+
+
+def _two_companies(conn):
+    conn.execute(
+        "INSERT INTO companies (id, name, ats_type, slug) VALUES"
+        " (1, 'Globex', 'lever', 'globex'), (2, 'Acme', 'ashby', 'acme')"
+    )
+
+
+GATES = ("excluded-title", "location", "delisted")
+
+
+def test_rejected_groups_count_and_cut_in_sql(conn):
+    _two_companies(conn)
+    _reject(conn, 1, "Zeta", "location: 'Paris' matches none; delisted: gone 9 days")
+    _reject(conn, 1, "Alpha", "delisted: gone 4 days")
+    _reject(conn, 2, "Manager", "excluded-title: title contains 'manager'; delisted: gone 3 days")
+    conn.execute(
+        "INSERT INTO jobs (company_id, external_id, title, gate_failed) VALUES (2, 'ok', 'Passing', 0)"
+    )
+    groups = db.fetch_rejected_groups(conn, GATES, per_gate=2)
+    assert [(g["gate"], g["total"]) for g in groups] == [
+        ("delisted", 3), ("excluded-title", 1), ("location", 1),
+    ]
+    delisted = groups[0]
+    # Cut to per_gate, in company then title order; the total is the full count.
+    assert [(r["company"], r["title"]) for r in delisted["rows"]] == [
+        ("Acme", "Manager"), ("Globex", "Alpha"),
+    ]
+
+
+def test_rejected_groups_gate_name_inside_a_reason_is_not_a_gate(conn):
+    _two_companies(conn)
+    # "delisted" appears in the text, but never as a reason's opening name.
+    _reject(conn, 1, "Odd", "location: 'Remote; not delisted: x' matches none")
+    groups = db.fetch_rejected_groups(conn, GATES)
+    assert [(g["gate"], g["total"]) for g in groups] == [("location", 1)]
+
+
+def test_rejected_groups_company_filter(conn):
+    _two_companies(conn)
+    _reject(conn, 1, "One", "delisted: gone 4 days")
+    _reject(conn, 2, "Two", "delisted: gone 4 days")
+    groups = db.fetch_rejected_groups(conn, GATES, "ACM")
+    assert groups[0]["total"] == 1
+    assert [r["title"] for r in groups[0]["rows"]] == ["Two"]
+    assert db.fetch_rejected_groups(conn, GATES, "nonesuch") == []
+    # A literal % in the filter is not a wildcard.
+    assert db.fetch_rejected_groups(conn, GATES, "%") == []
+
+
+def test_rejected_read_stays_on_its_indexes(conn):
+    # Without the jobs index this read walks every job row, descriptions
+    # included (14 seconds on the real database); without the company-name
+    # index each gate's first rows need the whole group sorted.
+    _two_companies(conn)
+    _reject(conn, 1, "One", "delisted: gone 4 days")
+    plan = _plan_of(conn, lambda: db.fetch_rejected_groups(conn, GATES))
+    assert "COVERING INDEX idx_jobs_rejected" in plan
+    assert "idx_companies_name" in plan
+    assert "SCAN j USING INDEX" not in plan and "SCAN jobs" not in plan
+    assert "TEMP B-TREE FOR ORDER BY" not in plan
 
 
 def _plan_of(conn, call) -> str:
@@ -492,3 +552,15 @@ def test_trim_old_descriptions_is_off_at_zero(conn):
     conn.commit()
     assert db.trim_old_descriptions(conn, 0) == 0
     assert conn.execute("SELECT description FROM jobs WHERE id = ?", (job,)).fetchone()[0]
+
+
+def test_refresh_statistics_records_table_sizes(conn):
+    _two_companies(conn)
+    _reject(conn, 1, "One", "delisted: gone 4 days")
+    conn.commit()
+    db.refresh_statistics(conn)
+    measured = {
+        row["tbl"] for row in conn.execute("SELECT DISTINCT tbl FROM sqlite_stat1")
+    }
+    assert {"jobs", "companies"} <= measured
+    db.refresh_statistics(conn)  # safe to run again

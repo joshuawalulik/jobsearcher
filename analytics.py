@@ -13,6 +13,7 @@ analytics section of config/profile.yaml via the caller.
 """
 
 from datetime import date
+from functools import lru_cache
 
 from scoring.text import contains_keyword
 
@@ -157,6 +158,26 @@ def speed_effect(
     }
 
 
+def _keyword_hits(apps: list[dict], keywords: list[str]) -> dict[str, int]:
+    """How many of these applications' descriptions contain each keyword."""
+    hits = dict.fromkeys(keywords, 0)
+    for app in apps:
+        description = app["description"] or ""
+        if not description:
+            continue
+        for keyword in hits:
+            if _has_keyword(description, keyword):
+                hits[keyword] += 1
+    return hits
+
+
+@lru_cache(maxsize=32_768)
+def _has_keyword(description: str, keyword: str) -> bool:
+    # The page asks the same questions of the same descriptions on every
+    # view, and the answer depends on nothing else, so it is kept.
+    return contains_keyword(description, keyword)
+
+
 def keywords_that_advance(
     apps: list[dict], reached: dict[int, int], keywords: list[str]
 ) -> dict:
@@ -168,18 +189,16 @@ def keywords_that_advance(
     applied = _applied_apps(apps, reached)
     advanced = [a for a in applied if reached[a["id"]] >= ADVANCED]
     stalled = [a for a in applied if reached[a["id"]] < ADVANCED]
-    rows = []
-    for keyword in keywords:
-        hits_advanced = sum(
-            1 for a in advanced if contains_keyword(a["description"] or "", keyword)
-        )
-        hits_stalled = sum(
-            1 for a in stalled if contains_keyword(a["description"] or "", keyword)
-        )
-        if hits_advanced or hits_stalled:
-            rows.append(
-                {"keyword": keyword, "advanced": hits_advanced, "stalled": hits_stalled}
-            )
+    # One description at a time, every keyword against it: the matcher keeps
+    # the last few texts it prepared, so going keyword by keyword instead
+    # would prepare each description again for every keyword.
+    hits_advanced = _keyword_hits(advanced, keywords)
+    hits_stalled = _keyword_hits(stalled, keywords)
+    rows = [
+        {"keyword": keyword, "advanced": hits_advanced[keyword], "stalled": hits_stalled[keyword]}
+        for keyword in keywords
+        if hits_advanced[keyword] or hits_stalled[keyword]
+    ]
     return {"rows": rows, "advanced_total": len(advanced), "stalled_total": len(stalled)}
 
 

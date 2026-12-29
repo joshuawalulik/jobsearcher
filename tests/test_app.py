@@ -371,3 +371,18 @@ def test_startup_gives_up_after_the_wait_and_on_other_errors(tmp_path, monkeypat
     with pytest.raises(sqlite3.OperationalError):
         app_module.init_db_when_free(wait_seconds=60, sleep=slept.append)
     assert slept == []
+
+
+def test_rejected_view_gives_a_snoozed_company_its_own_group(client):
+    client.db.execute(
+        """INSERT INTO jobs (company_id, external_id, title, location, gate_failed,
+           gate_reason, dismissed)
+           VALUES (1, 'sn1', 'Engineer SNOOZED-ROW', 'Austin, TX', 1,
+                   "location: 'Austin, TX' matches none of allowed_locations; company snoozed: Acme", 0)"""
+    )
+    client.db.commit()
+    page = client.get("/rejected").text
+    assert "<strong>company snoozed</strong>" in page
+    assert '<td class="reason">company snoozed: Acme</td>' in page
+    # Under location the row shows only the location reason.
+    assert "allowed_locations; company snoozed" not in page
