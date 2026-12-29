@@ -6,6 +6,7 @@ rejected view is the stored gate_reason strings. No scoring logic here.
 """
 
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -1275,14 +1276,25 @@ def contact_replied(contact_id: int, conn=Depends(get_db)) -> Response:
     row = db.get_contact(conn, contact_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"no contact with id {contact_id}")
+    cfg = _outreach_cfg()
+    # The refusal's wording is chosen here, never taken from an exception.
+    refusal = None
+    if not outreach.awaiting_your_reply(row):
+        refusal = "Nothing from them is waiting on a reply"
+    else:
+        refusal = outreach.block_reason(row["company"], row["email"], cfg)
     inbound = [i["channel"] for i in db.fetch_interactions(conn, contact_id)
                if i["direction"] == "in"]
-    try:
-        entry, fields = outreach.plan_quick_reply(
-            row, _today(), _outreach_cfg(), inbound[-1] if inbound else None
-        )
-    except ValueError as exc:
-        return PlainTextResponse(str(exc), status_code=409, headers=_CONTACTS_CHANGED)
+    if refusal is None:
+        try:
+            entry, fields = outreach.plan_quick_reply(
+                row, _today(), cfg, inbound[-1] if inbound else None
+            )
+        except ValueError:
+            logging.getLogger(__name__).exception("quick reply refused for contact %s", contact_id)
+            refusal = "This reply could not be logged; log it from the contact instead"
+    if refusal is not None:
+        return PlainTextResponse(refusal, status_code=409, headers=_CONTACTS_CHANGED)
     db.add_interaction(
         conn, contact_id, entry["date"], entry["channel"], entry["direction"], entry["summary"]
     )
