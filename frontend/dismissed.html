@@ -6,7 +6,8 @@
 <header class="page-head">
   <h1>Recently dismissed</h1>
 </header>
-<p class="hint">Jobs you dismissed from the matches feed, newest first.
+<p class="hint">Jobs dismissed from the matches feed, newest first. A sweep dismisses
+a row itself when it is a second copy of a posting already on the tracker, and says so here.
 Restore puts a job back in the feed{% if jobs %} (a job that has since failed a
 gate goes to Rejected instead){% endif %}.</p>
 {% if jobs %}
@@ -16,7 +17,8 @@ gate goes to Rejected instead){% endif %}.</p>
     <tbody>
       {% for job in jobs %}
       <tr>
-        <td class="tt">{% if job.url | http_url %}<a href="{{ job.url | http_url }}" target="_blank" rel="noopener">{{ job.title }}</a>{% else %}{{ job.title }}{% endif %}</td>
+        <td class="tt">{% if job.url | http_url %}<a href="{{ job.url | http_url }}" target="_blank" rel="noopener">{{ job.title }}</a>{% else %}{{ job.title }}{% endif %}
+          {%- if job.auto_dismissed %}<div class="auto-dismissed">By the sweep: {{ job.auto_dismissed }}</div>{% endif %}</td>
         <td>{{ job.company }}</td>
         <td>{{ job.location or '—' }}</td>
         <td class="num">{% if job.score is not none %}{{ '%g' % job.score }}{% else %}—{% endif %}</td>

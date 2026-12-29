@@ -483,3 +483,77 @@ def test_a_stated_cap_counts_submitted_applications_from_the_tracker(conn, profi
     assert row["reason"] == (
         "application cap from the posting: 1 per 90 days, 1 used; the next slot opens 2026-05-21"
     )
+
+
+# --- a sweep dismisses a board's copy of a tracked posting ----------------------
+
+
+def _tracked_by_hand(conn):
+    conn.execute(
+        """INSERT INTO jobs (id, company_id, external_id, title, url, description, score, gate_failed, dismissed)
+           VALUES (900, 4, 'manual-1', 'Software Engineer (Payments, Backend)',
+                   'https://hand.example/job/Software-Engineer_R0139261-1', ?, 47, 0, 0)""", (BODY,))
+    conn.execute("INSERT INTO applications (job_id, lane, applied_at) VALUES (900, 'applied', '2026-03-01')")
+    conn.commit()
+
+
+def test_a_sweep_dismisses_the_boards_copy_with_its_reason(conn, profile):
+    profile["maintenance"] = {"dismiss_tracked_copies": True}
+    _tracked_by_hand(conn)
+    copy = add_job(conn, "copy", "Software Engineer", 55.0, company_id=3,
+                   description="Req: R0139261\n" + BODY)
+    other = add_job(conn, "other", "Software Engineer", 50.0)
+    assert recommend_run.dismiss_copies(conn, profile) == 1
+    row = conn.execute("SELECT dismissed, dismissed_at, auto_dismissed FROM jobs WHERE id = ?", (copy,)).fetchone()
+    assert row["dismissed"] == 1 and row["dismissed_at"]
+    assert "requisition 0139261 matches" in row["auto_dismissed"]
+    assert conn.execute("SELECT dismissed FROM jobs WHERE id = ?", (other,)).fetchone()[0] == 0
+    assert conn.execute("SELECT dismissed FROM jobs WHERE id = 900").fetchone()[0] == 0
+    assert recommend_run.dismiss_copies(conn, profile) == 0   # nothing left to do
+
+
+def test_a_restored_copy_stays_restored(conn, profile):
+    profile["maintenance"] = {"dismiss_tracked_copies": True}
+    _tracked_by_hand(conn)
+    copy = add_job(conn, "copy", "Software Engineer", 55.0, company_id=3,
+                   description="Req: R0139261\n" + BODY)
+    recommend_run.dismiss_copies(conn, profile)
+    assert db.restore_job(conn, copy)
+    assert recommend_run.dismiss_copies(conn, profile) == 0
+    row = conn.execute("SELECT dismissed, auto_dismissed FROM jobs WHERE id = ?", (copy,)).fetchone()
+    assert row["dismissed"] == 0 and row["auto_dismissed"] == ""
+
+
+def test_a_repost_with_the_same_title_only_is_not_dismissed(conn, profile):
+    # Same company and title is a flag on the feed row, never a dismissal:
+    # a reposted role can be worth a fresh application.
+    profile["maintenance"] = {"dismiss_tracked_copies": True}
+    first = add_job(conn, "first", "Software Engineer", 50.0)
+    conn.execute("INSERT INTO applications (job_id, lane, applied_at) VALUES (?, 'applied', '2026-03-01')", (first,))
+    add_job(conn, "repost", "Software Engineer", 50.0)
+    assert recommend_run.dismiss_copies(conn, profile) == 0
+
+
+def test_copy_dismissal_is_off_without_the_setting(conn, profile):
+    profile.pop("maintenance", None)
+    _tracked_by_hand(conn)
+    add_job(conn, "copy", "Software Engineer", 55.0, company_id=3, description="Req: R0139261\n" + BODY)
+    assert recommend_run.dismiss_copies(conn, profile) == 0
+
+
+def test_sweep_and_rescore_dismisses_copies_before_listing(conn, profile, monkeypatch):
+    profile["maintenance"] = {"dismiss_tracked_copies": True}
+    _fake_sweep(monkeypatch, conn)
+    _tracked_by_hand(conn)
+    copy = add_job(conn, "copy", "Software Engineer", 55.0, company_id=3,
+                   description="Req: R0139261\n" + BODY)
+    summary = autosweep.sweep_and_rescore(conn, profile)
+    assert summary["copies"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM recommendations WHERE job_id = ?", (copy,)).fetchone()[0] == 0
+
+
+def test_a_failed_copy_step_never_fails_the_sweep(conn, profile, monkeypatch, capsys):
+    _fake_sweep(monkeypatch, conn)
+    monkeypatch.setattr(recommend_run, "dismiss_copies", lambda *a: 1 / 0)
+    summary = autosweep.sweep_and_rescore(conn, profile)
+    assert summary["copies"] == 0 and "Dismissing tracked copies failed" in capsys.readouterr().out

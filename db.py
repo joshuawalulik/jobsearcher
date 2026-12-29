@@ -414,6 +414,11 @@ def init_db(conn: sqlite3.Connection) -> None:
     for col in ("fit_verdict", "fit_note", "fit_at"):
         if col not in job_columns:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} TEXT")
+    # Why a sweep dismissed this job on its own (a copy of a tracked
+    # posting). NULL = never touched; '' = restored by hand since, which
+    # stops the sweep dismissing it again.
+    if "auto_dismissed" not in job_columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN auto_dismissed TEXT")
     sugg_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(email_suggestions)")
     }
@@ -836,10 +841,51 @@ def dismiss_job(conn: sqlite3.Connection, job_id: int) -> bool:
 def restore_job(conn: sqlite3.Connection, job_id: int) -> bool:
     """Un-dismiss a job so it reappears in the feed. Returns False if no such job."""
     cur = conn.execute(
-        "UPDATE jobs SET dismissed = 0, dismissed_at = NULL WHERE id = ?", (job_id,)
+        """
+        UPDATE jobs SET dismissed = 0, dismissed_at = NULL,
+               -- a restored copy stays restored: '' tells the sweep to leave it
+               auto_dismissed = CASE WHEN auto_dismissed IS NULL THEN NULL ELSE '' END
+        WHERE id = ?
+        """,
+        (job_id,),
     )
     conn.commit()
     return cur.rowcount > 0
+
+
+def fetch_copy_candidates(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Feed jobs a sweep may dismiss as a copy of a tracked posting:
+    passing gates, not dismissed, never auto-dismissed before, with no
+    application of their own and not added by hand. Only the top of the
+    description comes back, which is where a scraper's Req line sits."""
+    return conn.execute(
+        """
+        SELECT j.id, j.title, j.url, substr(j.description, 1, 400) AS description,
+               c.name AS company
+        FROM jobs j JOIN companies c ON c.id = j.company_id
+        WHERE j.gate_failed = 0 AND j.dismissed = 0 AND j.auto_dismissed IS NULL
+          AND c.ats_type != 'manual'
+          AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)
+        """
+    ).fetchall()
+
+
+def auto_dismiss_jobs(conn: sqlite3.Connection, reasons: list[tuple[int, str]]) -> int:
+    """Dismiss jobs on the sweep's behalf, each with its reason. A job
+    already dismissed, or restored after an earlier automatic dismissal,
+    is left alone. Returns how many were dismissed."""
+    done = 0
+    for job_id, reason in reasons:
+        cur = conn.execute(
+            """
+            UPDATE jobs SET dismissed = 1, dismissed_at = datetime('now'), auto_dismissed = ?
+            WHERE id = ? AND dismissed = 0 AND auto_dismissed IS NULL
+            """,
+            (reason, job_id),
+        )
+        done += cur.rowcount
+    conn.commit()
+    return done
 
 
 def fetch_dismissed(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
@@ -851,7 +897,7 @@ def fetch_dismissed(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
     return conn.execute(
         """
         SELECT j.id, j.title, j.location, j.url, j.score, j.gate_failed,
-               j.dismissed_at, c.name AS company
+               j.dismissed_at, j.auto_dismissed, c.name AS company
         FROM jobs j JOIN companies c ON c.id = j.company_id
         WHERE j.dismissed = 1
         ORDER BY j.dismissed_at IS NULL, j.dismissed_at DESC, j.id DESC
@@ -1636,6 +1682,8 @@ def fetch_schedule_activity(conn: sqlite3.Connection, start: str, end: str) -> d
         """
         SELECT date(dismissed_at, 'localtime') AS day, COUNT(*) AS n
         FROM jobs WHERE dismissed = 1 AND dismissed_at IS NOT NULL
+          -- a sweep's own dismissals aren't the day's triage work
+          AND COALESCE(auto_dismissed, '') = ''
           AND date(dismissed_at, 'localtime') BETWEEN ? AND ?
         GROUP BY 1
         """,

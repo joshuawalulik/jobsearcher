@@ -91,6 +91,19 @@ def build(conn, profile: dict, run_id: int, *, today: date | None = None) -> dic
     }
 
 
+def dismiss_copies(conn, profile: dict) -> int:
+    """Dismiss feed jobs that are a tracked posting under another row (a
+    board's copy of a job added by hand, or one req listed twice), each
+    with its reason; returns how many. Off unless the profile's
+    maintenance.dismiss_tracked_copies is on. Restoring one on the
+    Dismissed page keeps it restored."""
+    if not (profile.get("maintenance") or {}).get("dismiss_tracked_copies"):
+        return 0
+    apps = [dict(row) for row in db.fetch_application_roles(conn)]
+    jobs = [dict(row) for row in db.fetch_copy_candidates(conn)]
+    return db.auto_dismiss_jobs(conn, recommend.tracked_copies(jobs, apps))
+
+
 def rebuild_latest(conn, profile: dict, *, today: date | None = None) -> dict | None:
     """Re-screen the newest run's list, e.g. after a second opinion is
     saved: a 'skip' drops its job and the next one moves up."""

@@ -248,8 +248,13 @@ maintenance:           # housekeeping at the end of each scheduled sweep
   # unseen for this many days (never tracked or hand-added ones). Their
   # stored reason stops refreshing its day count. 0 = rescore everything.
   rescore_skip_unseen_days: 30
+  # After each sweep, dismiss a feed row that is the same posting as a
+  # tracked application under another row (its link or requisition number
+  # matches): a board's copy of a job added by hand. The reason shows on
+  # the Dismissed page, and a restored one stays restored. false = off.
+  dismiss_tracked_copies: true
 
-recommend:             # after each sweep: a short list of jobs worth applying to
+recommend:            # after each sweep: a short list of jobs worth applying to
   # Rules are in recommend.py and never touch scores, gates or the feed's
   # order. The list draws from every undecided match, best score first;
   # each screen below holds a job back with its reason shown.
