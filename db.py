@@ -362,6 +362,19 @@ def enable_wal(conn: sqlite3.Connection) -> str:
     return conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
 
 
+def refresh_statistics(conn: sqlite3.Connection) -> None:
+    """Measure the tables and indexes so the query planner knows their sizes.
+
+    Without these numbers SQLite guesses how many rows a filter leaves and
+    which index is worth using; with them the feed search's count and the
+    Rejected page's company filter pick a cheaper plan. The numbers are
+    stored in the file (sqlite_stat1) and go stale as the tables change, so
+    the sweep refreshes them each run. It takes about 0.1 seconds.
+    """
+    conn.execute("ANALYZE")
+    conn.commit()
+
+
 def trim_old_descriptions(conn: sqlite3.Connection, days: int) -> int:
     """Blank the description of postings last seen more than `days` ago.
 

@@ -552,3 +552,15 @@ def test_trim_old_descriptions_is_off_at_zero(conn):
     conn.commit()
     assert db.trim_old_descriptions(conn, 0) == 0
     assert conn.execute("SELECT description FROM jobs WHERE id = ?", (job,)).fetchone()[0]
+
+
+def test_refresh_statistics_records_table_sizes(conn):
+    _two_companies(conn)
+    _reject(conn, 1, "One", "delisted: gone 4 days")
+    conn.commit()
+    db.refresh_statistics(conn)
+    measured = {
+        row["tbl"] for row in conn.execute("SELECT DISTINCT tbl FROM sqlite_stat1")
+    }
+    assert {"jobs", "companies"} <= measured
+    db.refresh_statistics(conn)  # safe to run again

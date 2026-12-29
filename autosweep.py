@@ -88,6 +88,14 @@ def _trim_descriptions(conn, profile: dict) -> None:
         print(f"Description trim failed: {exc}", flush=True)
 
 
+def _refresh_statistics(conn) -> None:
+    """Refresh the query planner's table statistics; never fatal."""
+    try:
+        db.refresh_statistics(conn)
+    except Exception as exc:
+        print(f"Table statistics failed: {exc}", flush=True)
+
+
 def main() -> None:
     started = datetime.now(timezone.utc)
     print(f"=== autosweep {started.isoformat(timespec='seconds')} ===", flush=True)
@@ -107,6 +115,7 @@ def main() -> None:
         if (profile.get("recommend") or {}).get("enabled"):
             print(recommend_run.format_summary(summary["recommend"]), flush=True)
         _timed("description trim", lambda: _trim_descriptions(conn, profile))
+        _timed("table statistics", lambda: _refresh_statistics(conn))
         _timed("email sync", lambda: _email_sync(conn, profile))
         _timed("contact mail sync", lambda: _contact_sync(conn, profile))
     finally:
