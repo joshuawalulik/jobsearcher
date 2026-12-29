@@ -248,3 +248,77 @@ def test_start_job_scores_unscored_job(conn, tmp_path, monkeypatch):
     # Already-scored jobs are left untouched (score 40 from the fixture).
     apply_run.start_job(conn, 2, root=tmp_path)
     assert conn.execute("SELECT score FROM jobs WHERE id = 2").fetchone()["score"] == 40
+
+
+# --- resume version on the card ---------------------------------------------------
+
+
+@pytest.mark.parametrize("basename, label", [
+    ("Joshua_Walulik_Resume_Acme_v2", "Acme_v2"),
+    ("Joshua_Walulik_Resume_General_v11", "General_v11"),
+    ("Joshua_Walulik_Resume", None),               # the submitted marker
+    ("Joshua_Walulik_Resume_Acme", None),          # no version number
+    ("resume_12", None),
+])
+def test_version_label(basename, label):
+    assert apply_run.version_label(basename) == label
+
+
+def _staged(conn, tmp_path):
+    job_id = conn.execute("SELECT id FROM jobs ORDER BY score DESC LIMIT 1").fetchone()["id"]
+    return apply_run.start_job(conn, job_id, tmp_path)
+
+
+def _version_of(conn, app_id):
+    return conn.execute("SELECT resume_version FROM applications WHERE id = ?", (app_id,)).fetchone()[0]
+
+
+def test_applied_reads_the_newest_versioned_pdf_in_the_role_folder(conn, tmp_path):
+    info = _staged(conn, tmp_path)
+    folder = info["folder"]
+    for name in ("Joshua_Walulik_Resume_Acme_v1.pdf", "Joshua_Walulik_Resume_Acme_v2.pdf",
+                 "Joshua_Walulik_Resume_Acme_v2.docx", "Joshua_Walulik_Resume.pdf"):
+        (folder / name).write_text("x")
+    assert apply_run.role_folder(conn, info["app_id"], tmp_path) == folder
+    assert apply_run.fill_resume_version(conn, info["app_id"], tmp_path) == "Acme_v2"
+    assert _version_of(conn, info["app_id"]) == "Acme_v2"
+
+
+def test_applied_keeps_a_version_already_on_the_card(conn, tmp_path):
+    info = _staged(conn, tmp_path)
+    db.set_resume_version(conn, info["app_id"], "Acme_v1")
+    (info["folder"] / "Joshua_Walulik_Resume_Acme_v3.pdf").write_text("x")
+    assert apply_run.fill_resume_version(conn, info["app_id"], tmp_path) == "Acme_v1"
+    # Named outright, it replaces what was there.
+    assert apply_run.fill_resume_version(conn, info["app_id"], tmp_path, "Acme_v3") == "Acme_v3"
+    assert _version_of(conn, info["app_id"]) == "Acme_v3"
+
+
+def test_applied_sets_nothing_it_cannot_read(conn, tmp_path):
+    info = _staged(conn, tmp_path)
+    assert apply_run.fill_resume_version(conn, info["app_id"], tmp_path) is None
+    # Two different names at the same top number: only the user knows.
+    for name in ("Joshua_Walulik_Resume_Acme_v2.pdf", "Joshua_Walulik_Resume_General_v2.pdf"):
+        (info["folder"] / name).write_text("x")
+    assert apply_run.fill_resume_version(conn, info["app_id"], tmp_path) is None
+    assert _version_of(conn, info["app_id"]) is None
+    assert apply_run.fill_resume_version(conn, 999, tmp_path) is None
+
+
+def test_a_build_records_its_version_until_the_application_is_in(conn, tmp_path):
+    import resume_build
+    info = _staged(conn, tmp_path)
+    app_id = info["app_id"]
+    yaml_path = tmp_path / f"resume_{app_id}.yaml"
+    resume_build.record_version(yaml_path, "Joshua_Walulik_Resume_Acme_v1", conn)
+    assert _version_of(conn, app_id) == "Acme_v1"
+    resume_build.record_version(yaml_path, "Joshua_Walulik_Resume_Acme_v2", conn)
+    assert _version_of(conn, app_id) == "Acme_v2"
+    # A scratch render and an unversioned name change nothing.
+    resume_build.record_version(tmp_path / "draft.yaml", "Joshua_Walulik_Resume_Acme_v9", conn)
+    resume_build.record_version(yaml_path, None, conn)
+    assert _version_of(conn, app_id) == "Acme_v2"
+    # Once submitted, a later render never rewrites what was sent.
+    apply_run.mark_applied(conn, [app_id])
+    resume_build.record_version(yaml_path, "Joshua_Walulik_Resume_Acme_v3", conn)
+    assert _version_of(conn, app_id) == "Acme_v2"

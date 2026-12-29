@@ -480,6 +480,39 @@ def build(yaml_path: Path, out_dir: Path, basename: str | None = None,
     return written
 
 
+def record_version(yaml_path: Path, basename: str | None, conn=None) -> None:
+    """Write the rendered version onto the application behind
+    resume_<app_id>.yaml, so analytics knows what was sent.
+
+    Only while the card is considering or ready: a render made after the
+    application went in must not rewrite what was submitted. Names with
+    no _v<N>, and yaml names without an app id, are left alone.
+    """
+    m = re.match(r"resume_(\d+)$", yaml_path.stem)
+    if not m or not basename:
+        return
+    import apply_run  # late, like db below
+    import db
+    label = apply_run.version_label(basename)
+    if label is None:
+        return
+    app_id = int(m.group(1))
+    own_conn = conn is None
+    if own_conn:
+        conn = db.get_connection()
+        db.init_db(conn)
+    try:
+        row = conn.execute(
+            "SELECT lane, resume_version FROM applications WHERE id = ?", (app_id,)
+        ).fetchone()
+        if row and row["lane"] in ("considering", "ready") and row["resume_version"] != label:
+            db.set_resume_version(conn, app_id, label)
+            print(f"  app {app_id}: resume version {label}")
+    finally:
+        if own_conn:
+            conn.close()
+
+
 def mark_ready(yaml_path: Path, conn=None) -> None:
     """Move the application behind resume_<app_id>.yaml to the ready lane.
 
@@ -528,6 +561,7 @@ def main() -> None:
         raise SystemExit(1 if problems else 0)
     for path in build(args.yaml_path, args.out_dir, args.basename, force=args.force):
         print(f"  wrote {path}")
+    record_version(args.yaml_path, args.basename)
     mark_ready(args.yaml_path)
 
 

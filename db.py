@@ -1012,6 +1012,17 @@ def get_application(conn: sqlite3.Connection, app_id: int) -> sqlite3.Row | None
     ).fetchone()
 
 
+def set_resume_version(conn: sqlite3.Connection, app_id: int, version: str) -> bool:
+    """Record which resume version an application carries (analytics reads
+    it). Returns False if no such application."""
+    cur = conn.execute(
+        "UPDATE applications SET resume_version = ?, updated_at = datetime('now') WHERE id = ?",
+        (version, app_id),
+    )
+    conn.commit()
+    return cur.rowcount > 0
+
+
 def set_application_lane(conn: sqlite3.Connection, app_id: int, lane: str) -> bool:
     """Move an application to a lane, logging a 'lane_change' event.
 

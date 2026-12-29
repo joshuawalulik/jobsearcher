@@ -189,6 +189,78 @@ def start_job(conn, job_id: int, root: Path) -> dict:
             "basename": f"Joshua_Walulik_Resume_{compact}_v{version}"}
 
 
+RESUME_PREFIX = "Joshua_Walulik_Resume_"
+_VERSIONED = re.compile(r"^(?P<label>.+_v(?P<n>\d+))$")
+
+
+def version_label(basename: str) -> str | None:
+    """'StubHub_v2' from 'Joshua_Walulik_Resume_StubHub_v2': the name an
+    application's resume_version carries. None for a name with no _v<N>,
+    such as the unversioned submitted marker."""
+    if not basename.startswith(RESUME_PREFIX):
+        return None
+    m = _VERSIONED.match(basename[len(RESUME_PREFIX):])
+    return m.group("label") if m else None
+
+
+def role_folder(conn, app_id: int, root: Path) -> Path | None:
+    """The folder start_job staged for an application: the one under its
+    company's folder that holds job_<app_id>.md. None if it isn't there."""
+    row = conn.execute(
+        """
+        SELECT c.name AS company FROM applications a
+        JOIN jobs j ON j.id = a.job_id JOIN companies c ON c.id = j.company_id
+        WHERE a.id = ?
+        """,
+        (app_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    company_dir = find_company_dir(root, row["company"])
+    if not company_dir.is_dir():
+        return None
+    found = sorted(company_dir.rglob(f"job_{app_id}.md"))
+    return found[0].parent if found else None
+
+
+def folder_version(folder: Path) -> str | None:
+    """The newest versioned resume PDF in a role folder, as a label. None
+    when there is none, or when two different names share the top number
+    (then only the user knows which one went out)."""
+    best: dict[str, int] = {}
+    for pdf in folder.glob(f"{RESUME_PREFIX}*.pdf"):
+        label = version_label(pdf.stem)
+        if label:
+            best[label] = int(_VERSIONED.match(label).group("n"))
+    if not best:
+        return None
+    top = max(best.values())
+    labels = [label for label, n in best.items() if n == top]
+    return labels[0] if len(labels) == 1 else None
+
+
+def fill_resume_version(conn, app_id: int, root: Path, version: str | None = None) -> str | None:
+    """Set an application's resume_version when it is submitted: the one
+    given, else, only when none is recorded yet, the newest versioned PDF
+    in its role folder. Returns the version now on the card, or None when
+    there is none and none could be read."""
+    row = conn.execute(
+        "SELECT resume_version FROM applications WHERE id = ?", (app_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    current = (row["resume_version"] or "").strip()
+    if version is None:
+        if current:
+            return current
+        folder = role_folder(conn, app_id, root)
+        version = folder_version(folder) if folder else None
+        if version is None:
+            return None
+    db.set_resume_version(conn, app_id, version)
+    return version
+
+
 def mark_ready(conn, app_ids: list[int]) -> list[int]:
     """Move each application to ready (resume rendered, not yet submitted).
     resume_build does this automatically; the command is the manual path."""
@@ -216,6 +288,11 @@ def main() -> None:
     p_ready.add_argument("app_ids", nargs="+", type=int)
     p_applied = sub.add_parser("applied")
     p_applied.add_argument("app_ids", nargs="+", type=int)
+    p_applied.add_argument(
+        "--resume", metavar="VERSION",
+        help="resume version submitted, e.g. Acme_v2 (default: the one on the card, "
+             "else the newest versioned PDF in the role folder)",
+    )
     p_skip = sub.add_parser("skip")
     p_skip.add_argument("app_ids", nargs="+", type=int)
     args = ap.parse_args()
@@ -241,6 +318,15 @@ def main() -> None:
             moved = movers[args.cmd](conn, args.app_ids)
             missing = set(args.app_ids) - set(moved)
             print(f"  moved to {lane}: {moved or 'none'}")
+            if args.cmd == "applied":
+                root = applications_dir()
+                for app_id in moved:
+                    version = fill_resume_version(conn, app_id, root, args.resume)
+                    print(
+                        f"  app {app_id}: resume version {version}" if version else
+                        f"  app {app_id}: resume version NOT set (no versioned PDF in its "
+                        "role folder); pass --resume VERSION"
+                    )
             if missing:
                 print(f"  not found: {sorted(missing)}", file=sys.stderr)
     finally:
