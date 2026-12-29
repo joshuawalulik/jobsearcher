@@ -372,6 +372,14 @@ def init_db(conn: sqlite3.Connection) -> None:
                 WHERE gate_failed = 0 AND dismissed = 0 AND score IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen, company_id);
         """)
+    # The Rejected page reads every gate-rejected job; this index holds all
+    # the columns it shows, so the read never touches the rows themselves.
+    if {"gate_failed", "gate_reason", "company_id"} <= job_columns:
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_jobs_rejected
+                ON jobs(company_id, title, location, gate_reason)
+                WHERE gate_failed = 1
+        """)
 
 
 def _migrate_companies_check(conn: sqlite3.Connection) -> None:

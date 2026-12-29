@@ -379,3 +379,14 @@ def test_known_email_uids_covers_suggestions_and_ignored(conn):
     assert db.add_ignored_email(conn, msg_uid="2", **kept) is True
     assert db.add_ignored_email(conn, msg_uid="2", **kept) is False
     assert db.known_email_uids(conn) == {"1", "2"}
+
+
+def test_rejected_read_stays_on_its_index(conn):
+    # Without the index this read walks every job row, descriptions included
+    # (14 seconds on the real database).
+    ran = []
+    conn.set_trace_callback(ran.append)
+    db.fetch_rejected(conn)
+    conn.set_trace_callback(None)
+    plan = conn.execute("EXPLAIN QUERY PLAN " + ran[-1]).fetchall()
+    assert any("COVERING INDEX idx_jobs_rejected" in row["detail"] for row in plan)
