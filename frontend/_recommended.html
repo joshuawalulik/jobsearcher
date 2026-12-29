@@ -1,0 +1,82 @@
+{# What one sweep run put forward to apply to (rules in recommend.py).
+   Always rendered, even empty, so /sweep can replace it out-of-band and
+   its own buttons can swap it whole. Buttons sit inside clickable rows,
+   so each names its own hx-target. hx-sync queues the block's requests:
+   two quick clicks would otherwise race, and the slower answer could
+   redraw the block from before the other click landed. #}
+<section id="recommended" class="recs{% if not rec %} none{% endif %}" aria-label="Recommended jobs" hx-sync="this:queue all"{% if oob %} hx-swap-oob="true"{% endif %}>
+{% if rec %}
+  {% set q = '?run=%d' % rec.run.id if not rec.is_latest else '' %}
+  <header class="recs-head">
+    <h2>Recommended {% if rec.is_latest %}from the latest sweep{% else %}from an earlier sweep{% endif %}</h2>
+    <span class="hint">{{ rec.when }} · {{ rec.recommended | length }} to apply to · {{ rec.held | length }} held back</span>
+    <span class="spacer"></span>
+    {% if not rec.is_latest %}
+    <button class="sm" hx-get="/recommended" hx-target="#recommended" hx-swap="outerHTML">Back to latest</button>
+    {% elif rec.open | length > 1 %}
+    <button class="sm" hx-post="/recommended/stage-all" hx-target="#recommended" hx-swap="outerHTML"
+            hx-disabled-elt="this">Stage all {{ rec.open | length }}</button>
+    {% endif %}
+  </header>
+  {% if rec_flash %}
+  <p class="status"><strong>{{ rec_flash.message }}</strong></p>
+  {% for line in rec_flash.refused %}<p class="status error">{{ line }}</p>{% endfor %}
+  {% endif %}
+  {% for row in rec.recommended %}
+  <article class="rec-row{% if row.status != 'open' %} decided{% endif %}" tabindex="0"
+           hx-get="/jobs/{{ row.job_id }}/detail" hx-target="#report" hx-swap="innerHTML"
+           hx-trigger="openPanel" data-opens>
+    <span class="sc">{{ '%.0f' % row.score }}</span>
+    <div>
+      <h3>{{ row.title }}</h3>
+      <p class="meta">
+        {{ row.company }}{% if row.location %} · {{ row.location }}{% endif %}
+        {% if row.is_new %} <span class="pill status-now">New</span>{% endif %}
+        {% if row.fit_verdict %} <span class="pill fit-{{ row.fit_verdict }}" title="Second opinion">{{ row.fit_verdict | fit_label }}</span>
+        {% else %} <span class="pill status-excused" title="No second opinion written yet">No opinion yet</span>{% endif %}
+      </p>
+      <p class="rec-why">{{ row.reason }}{% for caveat in row.caveats %}<span class="rec-caveat">{{ caveat }}</span>{% endfor %}</p>
+    </div>
+    <span class="act">
+      {% if row.status == 'staged' %}
+      <a class="tracked {{ row.tracked }}" href="/tracker">{{ row.tracked }}</a>
+      {% elif row.status == 'dismissed' %}
+      <span class="hint">Dismissed</span>
+      {% elif row.status == 'gone' %}
+      <span class="hint" title="{{ row.gate_reason }}">No longer a match</span>
+      {% else %}
+      <button class="sm primary" hx-post="/recommended/{{ row.job_id }}/stage{{ q }}" hx-target="#recommended"
+              hx-swap="outerHTML" hx-disabled-elt="this">Stage</button>
+      <button class="sm" hx-post="/recommended/{{ row.job_id }}/dismiss{{ q }}" hx-target="#recommended"
+              hx-swap="outerHTML">Dismiss</button>
+      {% endif %}
+    </span>
+  </article>
+  {% else %}
+  <p class="empty">Nothing to recommend from this sweep: no undecided match passed every screen.</p>
+  {% endfor %}
+  {% if rec.held %}
+  <details class="recs-more">
+    <summary>Held back ({{ rec.held | length }})</summary>
+    <ul>
+      {% for row in rec.held %}
+      <li><span class="sc">{{ '%.0f' % row.score }}</span> <a href="{{ row.url | http_url }}" target="_blank" rel="noopener">{{ row.company }} · {{ row.title }}</a>
+          <span class="hint">{{ row.reason }}</span></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if rec.runs | length > 1 %}
+  <details class="recs-more">
+    <summary>Earlier sweeps</summary>
+    <ul>
+      {% for run in rec.runs %}
+      <li><button class="link" hx-get="/recommended?run={{ run.id }}" hx-target="#recommended" hx-swap="outerHTML"
+                  {% if run.id == rec.run.id %}aria-current="true"{% endif %}>{{ run.when }}</button>
+          <span class="hint">{{ run.recommended }} recommended · {{ run.held }} held back</span></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+{% endif %}
+</section>

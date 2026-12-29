@@ -273,6 +273,52 @@ second_opinion:        # /second-opinion skill: written fit verdicts beside the 
   batch_size: 10       # jobs read per run when no number is given
   min_score: 30        # undecided matches below this aren't queued
 
+recommend:             # after each sweep: a short list of jobs worth applying to
+  # Rules are in recommend.py and never touch scores, gates or the feed's
+  # order. The list draws from every undecided match, best score first;
+  # each screen below holds a job back with its reason shown.
+  enabled: true
+  min_score: 40        # undecided matches below this are never listed
+  max_per_run: 5       # length of a run's list; 0 = no cap
+  levels: [mid]        # the scorer's level reading must be one of these
+  title_hold_words:    # level words in the title hold a job back
+    - senior
+    - sr
+    - staff
+    - principal
+    - lead
+    - founding
+    - manager
+    - intern
+  level_phrases:       # body wording that contradicts a mid-level title
+    - senior and staff-level
+    - senior and staff level
+    - founding engineer
+  # Labor-certification ads: postings a company must run, not open roles.
+  # Held when at least visa_ad_min_hits of these appear together.
+  visa_ad_min_hits: 2
+  visa_ad_phrases:
+    - job offered or related occupation
+    - foreign equivalent
+    - telecommuting permitted
+    - indicate job code
+    - prevailing wage
+    - mail resume
+    - email resume
+  max_office_days: 4   # held when every office named asks for more; 0 = off
+  pay_floor: 130000    # held when every stated pay range tops out under this; 0 = off
+  # A second opinion of "skip" holds a job back. Opinions are written in a
+  # Claude session, so they only ever hold back or label: never rank.
+  hold_skip_verdicts: true
+  company_note:        # another application at the company: a caveat, never a hold
+    open_lanes: [considering, ready, applied, interviewing, offer]
+    rejected_days: 60  # a rejection is mentioned for this long; 0 = never
+  caveat_phrases:      # shown on the row; never hold a job back
+    on_call: [on-call, on call rotation, pager]
+    travel: [travel required, "% travel", travel up to, willingness to travel]
+    level_wording: [junior engineer, as a junior, junior full stack, tech lead, team lead]
+    eligibility: [US citizen, U.S. citizen, security clearance, green card]
+
 outreach:             # recruiter and referral contacts (data/jobs.db contacts table)
   follow_up:
     # Weekdays until the next touch, counted from the latest outbound

@@ -1,5 +1,6 @@
-{# /sweep response: the refreshed feed (main swap target) plus an
-   out-of-band update of the header's sweep stamp. #}
+{# /sweep response: the refreshed feed (main swap target) plus out-of-band
+   updates of the header's sweep stamp and the run's recommendation list. #}
 {% include "_feed.html" %}
 {% set oob = true %}
 {% include "_sweep_stamp.html" %}
+{% include "_recommended.html" %}

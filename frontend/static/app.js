@@ -104,6 +104,28 @@
     }
   });
 
+  // Staging or dismissing from the recommended list keeps the feed below
+  // in step: a staged job's row shows its lane, a dismissed one leaves.
+  document.addEventListener("jobStaged", function (evt) {
+    (evt.detail.value || []).forEach(function (id) {
+      var jobId = Number(id);
+      var track = document.querySelector("#job-" + jobId + " .track");
+      if (track) {
+        var pill = document.createElement("a");
+        pill.className = "tracked considering";
+        pill.href = "/tracker";
+        pill.textContent = "considering";
+        track.replaceWith(pill);
+      }
+      if (document.querySelector('#report [data-job="' + jobId + '"]')) {
+        htmx.ajax("GET", "/jobs/" + jobId + "/detail", "#report");
+      }
+    });
+  });
+  document.addEventListener("jobDismissed", function (evt) {
+    dropRow(Number(evt.detail.value));
+  });
+
   // --- data-action: buttons that act in the page -------------------------
 
   var ACTIONS = {

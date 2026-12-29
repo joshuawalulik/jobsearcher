@@ -17,6 +17,7 @@ def test_schema_creates_all_tables(conn):
     assert db.table_names(conn) == [
         "app_state", "applications", "companies", "contact_applications", "contact_mail", "contacts",
         "day_excused", "day_log", "email_ignored", "email_suggestions", "events", "interactions", "jobs",
+        "recommendations",
         "sweep_runs",
     ]
 
@@ -26,6 +27,7 @@ def test_init_db_is_idempotent(conn):
     assert db.table_names(conn) == [
         "app_state", "applications", "companies", "contact_applications", "contact_mail", "contacts",
         "day_excused", "day_log", "email_ignored", "email_suggestions", "events", "interactions", "jobs",
+        "recommendations",
         "sweep_runs",
     ]
 

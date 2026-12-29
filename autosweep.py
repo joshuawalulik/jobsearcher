@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import contact_sync
 import db
 import email_sync
+import recommend_run
 from scoring.rescore import rescore_all
 from scrapers import sweep
 
@@ -21,12 +22,14 @@ def sweep_and_rescore(conn, profile: dict) -> dict:
     """Sweep all boards, rescore everything, record the run in sweep_runs.
 
     Shared by the launchd job and the UI sweep button. Returns
-    {"sweep": ..., "rescore": ...} (the two summary dicts).
+    {"sweep": ..., "rescore": ..., "recommend": ...}: the two summary
+    dicts, plus the recommendation step's (None if it is switched off
+    or failed; it never fails the sweep).
     """
     started = datetime.now(timezone.utc)
     swept = sweep.run(conn, profile)
     rescored = rescore_all(conn, profile, now=datetime.now(timezone.utc))
-    db.record_sweep_run(
+    run_id = db.record_sweep_run(
         conn,
         started_at=started.strftime("%Y-%m-%d %H:%M:%S"),
         companies=swept["companies"],
@@ -37,7 +40,16 @@ def sweep_and_rescore(conn, profile: dict) -> dict:
         rescore_passed=rescored["passed"],
         rescore_rejected=rescored["rejected"],
     )
-    return {"sweep": swept, "rescore": rescored}
+    return {"sweep": swept, "rescore": rescored, "recommend": _recommend(conn, profile, run_id)}
+
+
+def _recommend(conn, profile: dict, run_id: int) -> dict | None:
+    """Build this run's recommendation list; never fatal."""
+    try:
+        return recommend_run.build(conn, profile, run_id)
+    except Exception as exc:
+        print(f"Recommendations failed: {exc}", flush=True)
+        return None
 
 
 def main() -> None:
@@ -55,6 +67,8 @@ def main() -> None:
             f"{rescored['rejected']} rejected.",
             flush=True,
         )
+        if (profile.get("recommend") or {}).get("enabled"):
+            print(recommend_run.format_summary(summary["recommend"]), flush=True)
         _email_sync(conn, profile)
         _contact_sync(conn, profile)
     finally:

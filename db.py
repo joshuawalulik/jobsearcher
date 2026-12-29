@@ -146,6 +146,23 @@ CREATE TABLE IF NOT EXISTS sweep_runs (
     rescore_rejected INTEGER
 );
 
+-- What each sweep run put forward to apply to, and what it held back,
+-- each with its reason (rules in recommend.py). Whether a listed job was
+-- since staged or dismissed is read live from applications and jobs.
+CREATE TABLE IF NOT EXISTS recommendations (
+    id           INTEGER PRIMARY KEY,
+    sweep_run_id INTEGER NOT NULL REFERENCES sweep_runs(id),
+    job_id       INTEGER NOT NULL REFERENCES jobs(id),
+    decision     TEXT NOT NULL CHECK (decision IN ('recommend', 'hold')),
+    rank         INTEGER,           -- 1..N for recommended rows, else NULL
+    score        REAL,              -- the job's score when the list was built
+    reason       TEXT NOT NULL,
+    caveats      TEXT,              -- JSON list of things to know first
+    is_new       INTEGER NOT NULL DEFAULT 0,  -- first seen since the run before
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (sweep_run_id, job_id)
+);
+
 -- Outreach CRM: recruiter and referral contacts. name and company are
 -- nullable for firm-only rows; follow-up dates are computed by outreach.py,
 -- never stored. peer_history is someone else's experience with the contact,
@@ -1548,3 +1565,116 @@ def table_names(conn: sqlite3.Connection) -> list[str]:
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
     ).fetchall()
     return sorted(row["name"] for row in rows)
+
+
+# --- recommendations --------------------------------------------------------
+
+
+def fetch_recommend_candidates(conn: sqlite3.Connection, min_score: float) -> list[sqlite3.Row]:
+    """Undecided feed jobs at or above the bar, with what the screens read."""
+    sql = """
+        SELECT j.id, j.title, j.location, j.url, j.description, j.score,
+               j.first_seen, j.last_seen, j.fit_verdict, c.name AS company
+        FROM jobs j JOIN companies c ON c.id = j.company_id
+        """ + _MATCH_WHERE + _MATCH_UNDECIDED  # nosec B608: constant clauses; values are bound
+    sql += " AND j.score >= ? ORDER BY j.score DESC, j.id"
+    return conn.execute(sql, (min_score,)).fetchall()
+
+
+def fetch_application_roles(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every tracked application as company, title and lane, for the
+    recommendation screens. since is when it was applied to, else when
+    it last moved."""
+    return conn.execute(
+        """
+        SELECT a.id, a.job_id, a.lane, COALESCE(a.applied_at, a.updated_at) AS since,
+               j.title, c.name AS company
+        FROM applications a
+        JOIN jobs j ON j.id = a.job_id JOIN companies c ON c.id = j.company_id
+        ORDER BY a.id DESC
+        """
+    ).fetchall()
+
+
+def sweep_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM sweep_runs WHERE id = ?", (run_id,)).fetchone()
+
+
+def previous_sweep_finish(conn: sqlite3.Connection, run_id: int) -> str | None:
+    """When the run before this one finished, or None for the first run."""
+    row = conn.execute(
+        "SELECT finished_at FROM sweep_runs WHERE id < ? ORDER BY id DESC LIMIT 1", (run_id,)
+    ).fetchone()
+    return row["finished_at"] if row else None
+
+
+def replace_recommendations(conn: sqlite3.Connection, run_id: int, rows: list[dict]) -> None:
+    """Store one run's list, replacing whatever the run had before (a
+    re-screen after a second opinion rebuilds the latest run's list)."""
+    conn.execute("DELETE FROM recommendations WHERE sweep_run_id = ?", (run_id,))
+    conn.executemany(
+        """
+        INSERT INTO recommendations
+            (sweep_run_id, job_id, decision, rank, score, reason, caveats, is_new)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (run_id, r["job_id"], r["decision"], r["rank"], r["score"], r["reason"],
+             json.dumps(r["caveats"]) if r.get("caveats") else None, int(bool(r.get("is_new"))))
+            for r in rows
+        ],
+    )
+    conn.commit()
+
+
+def latest_recommendation_run(conn: sqlite3.Connection) -> int | None:
+    """The newest sweep run, if a list was built for it (a run with
+    nothing to list still has its held rows or none at all, so this is
+    the newest run id that has any row)."""
+    row = conn.execute("SELECT MAX(sweep_run_id) AS run FROM recommendations").fetchone()
+    return row["run"]
+
+
+def fetch_recommendation_runs(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
+    """Recent runs that have a list, newest first, with how many each put forward."""
+    return conn.execute(
+        """
+        SELECT s.id, s.started_at, s.finished_at,
+               SUM(r.decision = 'recommend') AS recommended, SUM(r.decision = 'hold') AS held
+        FROM recommendations r JOIN sweep_runs s ON s.id = r.sweep_run_id
+        GROUP BY s.id ORDER BY s.id DESC LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+
+
+def fetch_recommendations(conn: sqlite3.Connection, run_id: int) -> list[sqlite3.Row]:
+    """One run's rows, recommended first by rank, then held by score, each
+    with the job as it stands now (tracked lane, dismissed, delisted)."""
+    return conn.execute(
+        """
+        SELECT r.job_id, r.decision, r.rank, r.score, r.reason, r.caveats, r.is_new,
+               j.title, j.location, j.url, j.fit_verdict, j.dismissed, j.gate_failed,
+               j.gate_reason, j.last_seen, c.name AS company,
+               (SELECT a.lane FROM applications a WHERE a.job_id = j.id) AS tracked,
+               (SELECT a.id FROM applications a WHERE a.job_id = j.id) AS app_id
+        FROM recommendations r
+        JOIN jobs j ON j.id = r.job_id JOIN companies c ON c.id = j.company_id
+        WHERE r.sweep_run_id = ?
+        ORDER BY r.decision = 'hold', r.rank, r.score DESC, r.job_id
+        """,
+        (run_id,),
+    ).fetchall()
+
+
+def fetch_stage_job(conn: sqlite3.Connection, job_id: int) -> sqlite3.Row | None:
+    """What staging needs to know about one job before it tracks it."""
+    return conn.execute(
+        """
+        SELECT j.id, j.title, j.url, j.external_id, j.last_seen, j.dismissed,
+               j.gate_failed, j.gate_reason, c.name AS company, c.ats_type, c.slug,
+               (SELECT a.id FROM applications a WHERE a.job_id = j.id) AS app_id
+        FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.id = ?
+        """,
+        (job_id,),
+    ).fetchone()
