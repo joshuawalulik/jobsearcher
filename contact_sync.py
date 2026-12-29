@@ -23,6 +23,7 @@ so they stay manual.
 """
 
 import argparse
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,8 @@ _RULE = re.compile(r"^-{10,}\s*$", re.M)
 _REPLY_PREFIX = re.compile(r"^message replied:\s*", re.IGNORECASE)
 _SUFFIX = re.compile(r"\s+via linkedin$|\s*\(via linkedin\)$", re.IGNORECASE)
 SUMMARY_LIMIT = 200
+ERROR_LIMIT = 200
+STATE_KEY = "last_contact_sync"  # db.app_state: the newest run's result, as JSON
 EMAIL_BATCH = 25
 
 
@@ -147,7 +150,15 @@ def plan_message(msg: dict, source: str, contacts: list, cfg: dict) -> list[dict
         if contact is None:
             return []
         subject = email_sync._flat(msg["subject"])
-        return [_inbound_plan(msg, contact, "email", _summary(subject, text), text)]
+        plan = _inbound_plan(msg, contact, "email", _summary(subject, text), text)
+        auto = outreach.auto_reply_reason(
+            subject, msg.get("headers"), msg.get("auto_submitted"), cfg
+        )
+        if auto:
+            # Logged so the return date is on file, but nobody wrote back.
+            plan["auto_reply"] = auto
+            plan["summary"] = f"Automatic reply, not counted as a reply: {plan['summary']}"
+        return [plan]
     return [
         {
             "action": "log", "contact": by_email[addr], "direction": "out", "channel": "email",
@@ -212,7 +223,9 @@ def _apply(conn, plan: dict, msg: dict, cfg: dict, folder: Path) -> str | None:
     contact = plan["contact"]
     try:
         if plan["direction"] == "in":
-            fields = outreach.plan_inbound(contact, day, cfg)
+            fields = outreach.plan_inbound(
+                contact, day, cfg, auto_reply=bool(plan.get("auto_reply"))
+            )
         else:
             fields = outreach.apply_interaction(contact, "out", day, cfg)
     except ValueError as exc:
@@ -229,6 +242,62 @@ def _apply(conn, plan: dict, msg: dict, cfg: dict, folder: Path) -> str | None:
         )
         db.update_contact(conn, contact["id"], **notes)
     return None
+
+
+def _count(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def result_record(summary: dict | None, error: str | None, now: datetime,
+                  previous: dict | None = None) -> dict:
+    """What one run leaves behind for the Contacts page: counts, or the
+    failure, plus when a run last worked so a failure shows how stale
+    the log is. No names and no message text."""
+    at = now.strftime("%Y-%m-%d %H:%M:%S")
+    if error is not None:
+        return {"at": at, "ok": False, "error": error[:ERROR_LIMIT],
+                "ok_at": (previous or {}).get("ok_at")}
+    return {
+        "at": at, "ok": True, "ok_at": at,
+        "logged": summary["logged"], "leads": summary["leads"],
+        "auto_replies": summary.get("auto_replies", 0),
+        "ignored": len(summary["ignored"]), "refused": len(summary["refused"]),
+        "baseline": summary["baseline"],
+    }
+
+
+def result_line(record: dict) -> str:
+    """One run's outcome in a few words, for the Contacts header."""
+    if not record["ok"]:
+        return record.get("error") or "no reason given"
+    if record.get("baseline"):
+        return _count(record["baseline"], "existing message", "existing messages") + " marked seen"
+    parts = [
+        text for count, text in (
+            (record["logged"], _count(record["logged"], "message", "messages") + " logged"),
+            (record["leads"], _count(record["leads"], "new lead", "new leads")),
+            (record.get("auto_replies", 0),
+             _count(record.get("auto_replies", 0), "automatic reply", "automatic replies")),
+            (record["ignored"], f"{record['ignored']} ignored"),
+            (record["refused"], f"{record['refused']} refused"),
+        ) if count
+    ]
+    return ", ".join(parts) if parts else "nothing new"
+
+
+def last_result(conn) -> dict | None:
+    """The newest run's record, or None before the first one."""
+    stored = db.get_state(conn, STATE_KEY)
+    try:
+        record = json.loads(stored) if stored else None
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) and "at" in record else None
+
+
+def _record(conn, summary: dict | None, error: str | None, now: datetime) -> None:
+    record = result_record(summary, error, now, last_result(conn))
+    db.set_state(conn, STATE_KEY, json.dumps(record))
 
 
 def _uids(imap, query: str) -> list[str]:
@@ -271,12 +340,27 @@ def sync(conn, profile: dict, *, secrets: dict | None = None, imap=None, now=Non
          days: int | None = None, baseline: bool = False,
          folder: Path = db.CONVERSATIONS_DIR) -> dict:
     """One pass. With baseline, mail is marked seen and nothing else happens."""
-    cfg = profile["contact_sync"]
     now = now or datetime.now(timezone.utc)
+    try:
+        summary = _sync(conn, profile, secrets, imap, now, days, baseline, folder)
+    except Exception as exc:
+        # Left where the Contacts page shows it: a broken sync used to
+        # reach only the sweep log.
+        _record(conn, None, str(exc) or type(exc).__name__, datetime.now(timezone.utc))
+        raise
+    _record(conn, summary, None, datetime.now(timezone.utc))
+    return summary
+
+
+def _sync(conn, profile, secrets, imap, now, days, baseline, folder) -> dict:
+    cfg = profile["contact_sync"]
     own_imap = imap is None
     if own_imap:
         imap = email_sync._connect(profile["email"], secrets)
-    summary = {"logged": 0, "leads": 0, "ignored": [], "refused": [], "baseline": 0}
+    summary = {
+        "logged": 0, "leads": 0, "auto_replies": 0,
+        "ignored": [], "refused": [], "baseline": 0,
+    }
     outreach_cfg = profile["outreach"]
     try:
         contacts = db.fetch_contacts(conn, include_removed=True)
@@ -297,6 +381,8 @@ def sync(conn, profile: dict, *, secrets: dict | None = None, imap=None, now=Non
                     summary["refused"].append(refused)
                 elif plan["action"] == "add_lead":
                     summary["leads"] += 1
+                elif plan.get("auto_reply"):
+                    summary["auto_replies"] += 1
                 else:
                     summary["logged"] += 1
             # Digests from non-contacts plan nothing and leave no name behind.
@@ -322,6 +408,8 @@ def dry_run(conn, profile: dict, imap, *, days: int | None = None, now=None) -> 
             who = plan.get("name") or (plan["contact"]["name"] if plan.get("contact") else "")
             label = plan["action"].upper()
             detail = plan.get("reason") or f"{plan.get('direction')} {who}: {plan.get('summary')}"
+            if plan.get("auto_reply"):
+                detail += f" | automatic reply ({plan['auto_reply']}): no status change"
             extra = plan.get("fields") or {}
             if extra:
                 detail += f" | company={extra.get('company')} location={extra.get('location')}"
@@ -333,6 +421,8 @@ def format_summary(summary: dict) -> str:
     if summary["baseline"]:
         return f"Contact mail: {summary['baseline']} existing messages marked seen."
     parts = [f"Contact mail: {summary['logged']} logged, {summary['leads']} new leads"]
+    if summary.get("auto_replies"):
+        parts.append(f"{summary['auto_replies']} automatic replies logged without a status change")
     if summary["ignored"]:
         parts.append(f"{len(summary['ignored'])} ignored ({'; '.join(summary['ignored'])})")
     if summary["refused"]:

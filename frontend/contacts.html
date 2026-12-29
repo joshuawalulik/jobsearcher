@@ -9,6 +9,17 @@
   <button class="primary" type="button"
           data-action="toggle" data-target="add-contact">Add a contact</button>
 </header>
+{% if mail_sync %}
+<div class="stamp">
+  {% if mail_sync.ok %}
+  <span><span class="live-dot"></span>Contact mail synced {{ mail_sync.ago }}</span>
+  <span>{{ mail_sync.line }}</span>
+  {% else %}
+  <span class="sync-failed">Contact mail sync failed {{ mail_sync.ago }}: {{ mail_sync.line }}</span>
+  <span>{% if mail_sync.last_ok %}Last worked {{ mail_sync.last_ok }}{% else %}It has not worked yet{% endif %}</span>
+  {% endif %}
+</div>
+{% endif %}
 <details id="add-contact" class="add-job">
   <summary hidden></summary>
   <p class="hint">For someone you found yourself. Leave anything you don't know blank.

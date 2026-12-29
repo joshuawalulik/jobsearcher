@@ -6,6 +6,7 @@ rejected view is the stored gate_reason strings. No scoring logic here.
 """
 
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -21,12 +22,14 @@ from starlette.routing import Match
 from markupsafe import Markup, escape
 
 import analytics
+import contact_sync
 import db
 import demo
 import email_sync
 import outreach
 import apply_run
 import profile_io
+import recommend
 import recommend_run
 import referral_watch
 import schedule
@@ -328,17 +331,41 @@ def _matches(
     view: str = VIEW_DECIDE,
 ) -> list[dict]:
     """One page of the feed, with its badges."""
-    jobs = []
-    for row in db.fetch_matches(
-        conn, q, limit=FEED_PAGE, after=after, undecided=view != VIEW_ALL
-    ):
-        job = dict(row)
+    jobs = [
+        dict(row) for row in db.fetch_matches(
+            conn, q, limit=FEED_PAGE, after=after, undecided=view != VIEW_ALL
+        )
+    ]
+    _attach_twins(conn, jobs)  # reads the description, so before it goes
+    for job in jobs:
         job.pop("description")  # the report loads it on click
         breakdown = json.loads(job.pop("score_breakdown") or "null")
         job["strip"] = score_strip(breakdown)
-        jobs.append(job)
     _attach_contact_badges(conn, jobs)
     return jobs
+
+
+def _attach_twins(conn, jobs: list[dict]) -> None:
+    """Flag untracked postings that repeat a tracked application: a
+    repost of a role already applied to, or a board's copy of a job
+    added by hand. A flag only: the row keeps its score and its place."""
+    apps = index = None
+    cfg = _outreach_cfg()
+    for job in jobs:
+        job["twin"] = None
+        if job["tracked"]:
+            continue  # its own lane pill already says where it stands
+        if apps is None:
+            apps = [dict(r) for r in db.fetch_application_roles(conn)]
+            index = recommend.twin_index(apps, cfg)
+        twin = recommend.tracked_twin(job, apps, cfg, index)
+        if twin:
+            what = "Same role" if twin["kind"] == "role" else "Same posting"
+            when = f" {short_date(twin['since'])}" if twin["lane"] == "applied" and twin["since"] else ""
+            job["twin"] = {
+                "label": f"{what}: {twin['lane']}{when}",
+                "reason": twin["reason"][0].upper() + twin["reason"][1:],
+            }
 
 
 # Score-strip buckets; anything negative counts as penalty whatever its category.
@@ -520,6 +547,7 @@ def job_detail(job_id: int, request: Request, conn=Depends(get_db)):
         raise HTTPException(status_code=404, detail=f"no scored job with id {job_id}")
     job = dict(row)
     job["breakdown"] = json.loads(job["score_breakdown"]) if job["score_breakdown"] else None
+    _attach_twins(conn, [job])
     _attach_contact_badges(conn, [job])
     return templates.TemplateResponse(request, "_job_panel.html", {"job": job})
 
@@ -1057,6 +1085,20 @@ def _contacts_context(conn, cfg: dict, params: dict) -> dict:
     }
 
 
+def _contact_sync_stamp(conn) -> dict | None:
+    """The contact mail sync's last run, for the Contacts header: when,
+    what it did or why it failed, and when it last worked."""
+    record = contact_sync.last_result(conn)
+    if record is None:
+        return None
+    return {
+        "ok": record["ok"],
+        "ago": _ago(record["at"]),
+        "line": contact_sync.result_line(record),
+        "last_ok": _ago(record["ok_at"]) if not record["ok"] and record.get("ok_at") else None,
+    }
+
+
 @app.get("/contacts", response_class=HTMLResponse)
 def contacts_page(request: Request, conn=Depends(get_db)):
     params = dict(request.query_params)
@@ -1065,6 +1107,7 @@ def contacts_page(request: Request, conn=Depends(get_db)):
         "contacts.html",
         {
             **_contacts_context(conn, _outreach_cfg(), params),
+            "mail_sync": _contact_sync_stamp(conn),
             "statuses": db.CONTACT_STATUSES,
             "priorities": db.CONTACT_PRIORITIES,
             "tracks": outreach.TRACK_ORDER,
@@ -1224,6 +1267,38 @@ def contact_seen(contact_id: int, conn=Depends(get_db)):
     """Dismiss a new-message flag from Due today."""
     if not db.update_contact(conn, contact_id, new_message=None):
         raise HTTPException(status_code=404, detail=f"no contact with id {contact_id}")
+    return Response(status_code=200, headers=_CONTACTS_CHANGED)
+
+
+@app.post("/contacts/{contact_id}/replied")
+def contact_replied(contact_id: int, conn=Depends(get_db)) -> Response:
+    """Due today's "I replied": log an answer the mail sync can't see."""
+    row = db.get_contact(conn, contact_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"no contact with id {contact_id}")
+    cfg = _outreach_cfg()
+    # The refusal's wording is chosen here, never taken from an exception.
+    refusal = None
+    if not outreach.awaiting_your_reply(row):
+        refusal = "Nothing from them is waiting on a reply"
+    else:
+        refusal = outreach.block_reason(row["company"], row["email"], cfg)
+    inbound = [i["channel"] for i in db.fetch_interactions(conn, contact_id)
+               if i["direction"] == "in"]
+    if refusal is None:
+        try:
+            entry, fields = outreach.plan_quick_reply(
+                row, _today(), cfg, inbound[-1] if inbound else None
+            )
+        except ValueError:
+            logging.getLogger(__name__).exception("quick reply refused for contact %s", contact_id)
+            refusal = "This reply could not be logged; log it from the contact instead"
+    if refusal is not None:
+        return PlainTextResponse(refusal, status_code=409, headers=_CONTACTS_CHANGED)
+    db.add_interaction(
+        conn, contact_id, entry["date"], entry["channel"], entry["direction"], entry["summary"]
+    )
+    db.update_contact(conn, contact_id, **fields)
     return Response(status_code=200, headers=_CONTACTS_CHANGED)
 
 

@@ -19,6 +19,13 @@
     {% if job.url | http_url %}<a href="{{ job.url | http_url }}" target="_blank" rel="noopener">Posting <svg class="i" aria-hidden="true"><use href="#out"/></svg></a>{% endif %}
   </div>
 </div>
+{% if job.twin %}
+<section class="p-sec twin-note">
+  <h3>Already on the tracker <span class="pill twin">{{ job.twin.label }}</span></h3>
+  <p>{{ job.twin.reason }}. <a href="/tracker">Open the tracker</a></p>
+  <p class="hint">Matched on company and title, or on the posting's link or requisition number. It doesn't change the score or the order.</p>
+</section>
+{% endif %}
 {% if job.fit_verdict %}
 <section class="p-sec fit">
   <h3>Second opinion <span class="pill fit-{{ job.fit_verdict }}">{{ job.fit_verdict | fit_label }}</span></h3>

@@ -311,6 +311,7 @@ td.tt a:hover { color: var(--accent); }
 .gate-group > summary strong { font: 600 17px var(--title); }
 .gate-group > summary em { margin-left: auto; font: 600 19px var(--title); }
 .sweep-errors summary { cursor: pointer; color: var(--bad); }
+.stamp .sync-failed { color: var(--bad); font-weight: 600; }
 
 /* --- contacts --- */
 .contact-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--line); margin: 4px 0 12px; }
@@ -406,7 +407,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .contact-table th:nth-child(4):not(:last-child) { width: 8%; }
 .contact-table th:nth-child(6) { width: 10%; }
 .contact-table th:nth-child(7) { width: 8%; }
-.contact-table th:nth-child(4):last-child { width: 150px; }
+.contact-table th:nth-child(4):last-child { width: 170px; }
 .contact-table th, .contact-table td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .contact-table td.wrap { white-space: normal; }
 .contact-table td.num { overflow: visible; }
@@ -491,6 +492,8 @@ button.view-tab.active { background: var(--accent-soft); color: var(--accent); f
 .pill.status-excused { color: var(--muted); background: transparent; border: 1px solid var(--line); }
 .pill.fit-apply { background: var(--good-soft); color: var(--good); }
 .pill.fit-caveats { background: var(--line); color: var(--ink); }
+.pill.twin { color: var(--ink); background: transparent; border: 1px solid var(--line-strong); }
+.twin-note h3 .pill { margin-left: 6px; vertical-align: 1px; }
 .pill.fit-skip { color: var(--bad); background: transparent; border: 1px solid var(--line-strong); }
 .fit h3 .pill { margin-left: 6px; vertical-align: 1px; }
 .fit-note { white-space: pre-wrap; overflow-wrap: anywhere; }

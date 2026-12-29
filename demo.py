@@ -67,6 +67,7 @@ SANDBOX_ROUTES = frozenset({
     "/contacts/{contact_id}",
     "/contacts/{contact_id}/interactions",
     "/contacts/{contact_id}/seen",
+    "/contacts/{contact_id}/replied",
     "/contacts/{contact_id}/restore",
     "/contacts/{contact_id}/remove",
     "/schedule/log",

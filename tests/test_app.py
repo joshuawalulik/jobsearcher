@@ -386,3 +386,54 @@ def test_rejected_view_gives_a_snoozed_company_its_own_group(client):
     assert '<td class="reason">company snoozed: Acme</td>' in page
     # Under location the row shows only the location reason.
     assert "allowed_locations; company snoozed" not in page
+
+
+# --- the already-tracked flag on feed rows ------------------------------------
+
+
+def _add_job(conn, title, url, score=40.0, company_id=1):
+    cur = conn.execute(
+        """INSERT INTO jobs (company_id, external_id, title, location, description, url,
+           score, score_breakdown, gate_failed, dismissed)
+           VALUES (?, ?, ?, 'New York, NY', 'react', ?, ?, '{}', 0, 0)""",
+        (company_id, url, title, url, score),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def test_a_repost_of_an_applied_role_is_flagged_and_keeps_its_place(client):
+    first = _add_job(client.db, "Backend Engineer", "https://example.com/a/1", 30.0)
+    repost = _add_job(client.db, "Backend  engineer", "https://example.com/a/2", 30.0)
+    other = _add_job(client.db, "Data Engineer", "https://example.com/a/3", 29.0)
+    before = client.get("/feed").text
+    assert "pill twin" not in before
+    app_id = db.create_application(client.db, first)
+    db.set_application_lane(client.db, app_id, "applied")
+    client.db.execute("UPDATE applications SET applied_at = '2026-03-04' WHERE id = ?", (app_id,))
+    client.db.commit()
+    after = client.get("/feed?view=all").text
+    row = after.split(f'id="job-{repost}"')[1].split("</article>")[0]
+    assert "Same role: applied Mar 4" in row
+    assert f"Same role as application {app_id}" in row  # the full reason, on hover
+    assert "pill twin" not in after.split(f'id="job-{other}"')[1].split("</article>")[0]
+    # The tracked row shows its lane, not a flag about itself.
+    assert "pill twin" not in after.split(f'id="job-{first}"')[1].split("</article>")[0]
+    # A flag, never a ranking change: the repost is still listed, above the lower score.
+    assert after.index(f'id="job-{repost}"') < after.index(f'id="job-{other}"')
+
+
+def test_a_second_copy_of_a_tracked_posting_is_flagged_by_its_link(client):
+    tracked = _add_job(client.db, "Software Engineer", "https://example.com/jobs/R0123456")
+    copy = _add_job(client.db, "Engineer, Wallet", "https://example.com/jobs/R0123456/")
+    app_id = db.create_application(client.db, tracked)
+    row = client.get("/feed").text.split(f'id="job-{copy}"')[1].split("</article>")[0]
+    assert "Same posting: considering" in row
+    report = client.get(f"/jobs/{copy}/detail").text
+    assert "Already on the tracker" in report
+    assert f"Same posting as application {app_id} (considering): the link matches" in report
+
+
+def test_the_report_of_an_ordinary_job_has_no_tracker_note(client):
+    job_id = _add_job(client.db, "Platform Engineer", "https://example.com/p/9")
+    assert "Already on the tracker" not in client.get(f"/jobs/{job_id}/detail").text

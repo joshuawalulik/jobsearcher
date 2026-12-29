@@ -1298,3 +1298,54 @@ def test_company_key_follows_the_config_it_is_given():
     assert outreach.company_key("Initech Group", CFG) == "initech"
     assert outreach.company_key("Initech Group", {**CFG, "company_suffixes": []}) == "initech group"
     assert outreach.company_key("Anything", {"company_aliases": [[]]}) == "anything"
+
+
+# --- "I replied" on Due today -----------------------------------------------
+
+
+def test_answering_a_reply_logs_an_outbound_entry_and_says_what_it_waits_on():
+    row = contact(status="Replied", new_message="2026-03-01", last_reply="2026-03-01")
+    entry, fields = outreach.plan_quick_reply(row, "2026-03-02", CFG, "email")
+    assert entry == {"date": "2026-03-02", "channel": "email", "direction": "out",
+                     "summary": outreach.QUICK_REPLY_SUMMARY}
+    assert fields == {"new_message": None,
+                      "next_step": "Waiting on their reply (you answered Mar 2)"}
+    after = {**row, **fields}
+    assert outreach.attention_reason(after, "2026-03-02", CFG) is None
+
+
+def test_answering_keeps_a_next_step_that_is_already_there():
+    row = contact(status="Replied", new_message="2026-03-01", next_step="Send availability")
+    _, fields = outreach.plan_quick_reply(row, "2026-03-02", CFG)
+    assert fields == {"new_message": None}
+
+
+def test_the_entry_goes_on_linkedin_when_their_channel_is_unknown():
+    row = contact(status="Replied", next_step=None)
+    for channel in (None, "carrier pigeon"):
+        entry, _ = outreach.plan_quick_reply(row, "2026-03-02", CFG, channel)
+        assert entry["channel"] == "linkedin"
+
+
+def test_answering_a_lead_makes_a_live_thread_that_stays_out_of_the_reply_rate():
+    row = contact(status="Not started", source="linkedin", new_message="2026-03-01",
+                  next_step="Decide whether to answer")
+    _, fields = outreach.plan_quick_reply(row, "2026-03-02", CFG, "linkedin")
+    assert fields == {
+        "status": "Replied", "last_reply": "2026-03-01", "new_message": None,
+        "next_step": "Waiting on their reply (you answered Mar 2)",
+    }
+    assert "date_contacted" not in fields
+    assert outreach.reply_rate([{**row, **fields}]) == 0
+
+
+def test_there_is_nothing_to_answer_when_nobody_wrote():
+    with pytest.raises(ValueError, match="waiting on a reply"):
+        outreach.plan_quick_reply(contact(status="Sent"), "2026-03-02", CFG)
+    assert not outreach.awaiting_your_reply(contact(status="Replied", next_step="Call Tuesday"))
+
+
+def test_a_do_not_contact_person_cannot_be_marked_answered():
+    row = contact(company="Umbrella", status="Replied", next_step=None)
+    with pytest.raises(ValueError):
+        outreach.plan_quick_reply(row, "2026-03-02", CFG)
