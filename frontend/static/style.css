@@ -562,4 +562,4 @@ button.view-tab.active { background: var(--accent-soft); color: var(--accent); f
 .w-100 { width: 100%; }
 
 /* Dismissed page: why a sweep dismissed a row itself */
-.auto-dismissed { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.auto-dismissed { color: var(--muted); font-size: 12.5px; font-weight: 400; margin-top: 2px; }
