@@ -34,7 +34,7 @@ def test_normalize_full_posting():
         "department": "Software Engineering",
         "url": "https://careers.acme.example/careers/job/1970393550000001",
         "description": (
-            "Work site: 3 days / week in-office\n\n"
+            "Req: 200000001\nWork site: 3 days / week in-office\n\n"
             "Overview\n\nBuild agent platforms.\n\n"
             "Qualifications\n\n• 2+ years of experience\n• Java or C#"
         ),
@@ -287,3 +287,9 @@ def test_sweep_company_hands_the_board_entry_to_the_adapter(tmp_path, monkeypatc
     with pytest.raises(common.FetchError, match="no scraper.eightfold.boards entry"):
         sweep.sweep_company(conn, company, user_agent="test-agent", timeout=5, scraper_cfg={})
     conn.close()
+
+
+def test_normalize_leaves_out_a_req_line_that_only_repeats_the_id():
+    raw = load_fixture()
+    raw["positions"][0]["displayJobId"] = str(raw["positions"][0]["id"])
+    assert eightfold.normalize(raw)[0]["description"].startswith("Work site:")

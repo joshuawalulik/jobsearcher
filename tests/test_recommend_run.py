@@ -451,3 +451,35 @@ def test_connector_lists_the_latest_run_read_only(conn, listed, monkeypatch):
     assert result["recommended"][0]["status"] == "open"
     assert result["held"][0]["reason"] == "title says 'senior'"
     assert conn.execute("SELECT COUNT(*) FROM applications").fetchone()[0] == 0
+
+
+# --- second copies and caps read the tracker's own rows ----------------------
+
+
+def test_a_board_copy_of_a_hand_added_job_is_held_by_its_req_number(conn, profile):
+    run = add_run(conn)
+    conn.execute(
+        """INSERT INTO jobs (id, company_id, external_id, title, url, description, score, gate_failed, dismissed)
+           VALUES (900, 4, 'manual-1', 'Software Engineer (Payments, Backend)',
+                   'https://hand.example/job/Software-Engineer_R0139261-1', ?, 47, 0, 0)""", (BODY,))
+    conn.execute("INSERT INTO applications (job_id, lane, applied_at) VALUES (900, 'applied', '2026-03-01')")
+    copy = add_job(conn, "copy", "Software Engineer", 55.0, company_id=3,
+                   description="Req: R0139261\n" + BODY)
+    recommend_run.build(conn, profile, run, today=TODAY)
+    row = conn.execute("SELECT decision, reason FROM recommendations WHERE job_id = ?", (copy,)).fetchone()
+    assert row["decision"] == "hold"
+    assert "requisition 0139261 matches" in row["reason"]
+
+
+def test_a_stated_cap_counts_submitted_applications_from_the_tracker(conn, profile):
+    run = add_run(conn)
+    capped = BODY + " Candidates may submit no more than 1 applications in any 90 days."
+    first = add_job(conn, "first", "Backend Engineer", 20.0)
+    conn.execute("INSERT INTO applications (job_id, lane, applied_at) VALUES (?, 'applied', '2026-02-20')", (first,))
+    second = add_job(conn, "second", "Software Engineer", 55.0, description=capped)
+    recommend_run.build(conn, profile, run, today=TODAY)
+    row = conn.execute("SELECT decision, reason FROM recommendations WHERE job_id = ?", (second,)).fetchone()
+    assert row["decision"] == "hold"
+    assert row["reason"] == (
+        "application cap from the posting: 1 per 90 days, 1 used; the next slot opens 2026-05-21"
+    )

@@ -247,6 +247,12 @@ def normalize(raw, slug: str | None = None) -> list[dict]:  # slug unused: URLs 
         description = common.html_to_text(detail.get("jobDescription"))
         if description and work_site:
             description = f"Work site: {work_site}\n\n{description}"
+        # The board's own requisition number ("R0139261"), which its link
+        # never shows. Kept as a line so a posting can be matched to a
+        # job tracked from the employer's other site.
+        req = position.get("displayJobId")
+        if description and isinstance(req, str) and req.strip() and req.strip() != external_id:
+            description = f"Req: {req.strip()}\n{description}"
         url = detail.get("publicUrl")
         if not url and host and isinstance(position.get("positionUrl"), str):
             url = f"https://{host}{position['positionUrl']}"

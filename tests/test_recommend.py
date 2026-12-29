@@ -19,6 +19,15 @@ CFG = {
     "max_office_days": 4, "pay_floor": 125000, "hold_skip_verdicts": True,
     "company_note": {"open_lanes": ["applied", "interviewing"], "rejected_days": 60},
     "caveat_phrases": {"on_call": ["on-call"], "travel": ["travel required"]},
+    "application_caps": {"read_postings": True,
+                         "companies": [{"company": "Globex", "max": 2, "days": 365}]},
+    "stack_gaps": {
+        "max_shown": 2, "terms": ["python", "go", "kotlin", "terraform"],
+        "have": ["java", "typescript"], "cues": ["must", "require", "expert", "proficien", "strong"],
+        "soft": ["nice to have", "not required", "or similar"], "ignore": ["go-to", "go deep"],
+    },
+    "senior_signals": {"pay_start": 190000, "duty_min_hits": 2,
+                       "duty_phrases": ["technical direction", "mentor", "lead a team"], "years": 5},
 }
 BODY = "Build product features in React and TypeScript. 3+ years of experience. Pay $150,000 - $180,000."
 
@@ -240,3 +249,196 @@ def test_no_cap_lists_everything_that_passes():
 def test_pick_is_a_pure_function_of_its_inputs():
     jobs = [job(id=i, score=40.0 + i, title=f"Engineer {i}") for i in range(1, 5)]
     assert pick(jobs) == pick(list(reversed(jobs)))
+
+
+# --- second copies: link or requisition number ------------------------------
+
+
+@pytest.mark.parametrize("fields, tokens", [
+    ({"url": "https://jobs.acme.example/job/Software-Engineer_R0139261-1"}, {"0139261"}),
+    ({"url": "https://acme.example/careers/job/?gh_jid=8367902"}, {"8367902"}),
+    ({"url": "https://jobs.acme.example/3f2a9c1e-123456ab-77"}, set()),       # digits inside a slug
+    ({"url": "https://acme.example/jobs/10001"}, set()),                      # five digits: a zip code
+    ({"url": "https://acme.example/j/1", "description": "Req: R0139261\nWork site: remote"}, {"0139261"}),
+    ({"url": None, "description": "We filled 1234567 orders."}, set()),       # only the Req line is read
+    ({}, set()),
+])
+def test_req_tokens(fields, tokens):
+    assert recommend.req_tokens(fields) == tokens
+
+
+def test_a_feed_copy_with_the_same_req_number_is_held_whatever_the_names_say():
+    tracked = app(company="Initrode", title="Software Engineer (Payments, Backend)",
+                  url="https://initrode.example/job/Software-Engineer_R0139261-1")
+    copy = job(company="Globex", title="Software Engineer", url="https://globex.example/careers/job/274923",
+               description="Req: R0139261\n" + BODY)
+    verdict = judge(copy, [tracked])
+    assert verdict.decision == "hold"
+    assert verdict.reason == "same posting as application 7 (applied): requisition 0139261 matches"
+
+
+def test_the_same_link_is_held_and_a_shared_careers_page_is_not():
+    link = "https://acme.example/careers/job/?gh_jid=8367902"
+    same = judge(job(url=link + "/"), [app(company="Umbrella", title="Other", url=link.upper())])
+    assert same.reason == "same posting as application 7 (applied): the link matches"
+    sibling = judge(job(url="https://acme.example/careers/job/?gh_jid=8089859"),
+                    [app(company="Umbrella", title="Other", url=link)])
+    assert sibling.decision == "recommend"
+    assert judge(job(url=None), [app(company="Umbrella", title="Other", url=None)]).decision == "recommend"
+
+
+def test_a_job_is_never_a_copy_of_its_own_application():
+    link = "https://acme.example/jobs/8367902"
+    assert judge(job(id=99, url=link), [app(job_id=99, company="Umbrella", url=link)]).decision == "recommend"
+
+
+# --- application caps --------------------------------------------------------
+
+
+@pytest.mark.parametrize("text, cap", [
+    ("Application Limit: Candidates may submit no more than 3 applications in any 90 days.", (3, 90)),
+    ("Candidates may submit a maximum of 3 applications within a 6-month period", (3, 180)),
+    ("Candidates may submit up to 9 active applications within a 60-day period", (9, 60)),
+    ("please consider applying for a maximum of 3 roles within 12 months", (3, 360)),
+    ("We process up to 3 applications a minute.", None),
+    ("Work up to 3 days in the office per week", None),
+    ("", None),
+    (None, None),
+])
+def test_stated_cap(text, cap):
+    assert recommend.stated_cap(text) == cap
+
+
+CAPPED = BODY + " Candidates may submit no more than 2 applications in any 90 days."
+
+
+def test_below_the_cap_is_a_caveat_with_the_count():
+    one = app(applied_at="2026-02-20")
+    verdict = judge(job(description=CAPPED), [one])
+    assert verdict.decision == "recommend"
+    assert "application cap from the posting: 2 per 90 days, 1 used" in verdict.caveats
+
+
+def test_at_the_cap_holds_and_says_when_a_slot_opens():
+    used = [app(id=7, applied_at="2026-01-10"), app(id=8, applied_at="2026-02-20")]
+    verdict = judge(job(description=CAPPED), used)
+    assert verdict.decision == "hold"
+    assert verdict.reason == (
+        "application cap from the posting: 2 per 90 days, 2 used; the next slot opens 2026-04-10"
+    )
+
+
+def test_the_cap_counts_only_submitted_applications_at_that_company_inside_the_window():
+    apps = [
+        app(id=7, applied_at="2026-02-20"),
+        app(id=8, applied_at=None, lane="considering"),      # never submitted
+        app(id=9, applied_at="2025-11-01"),                  # outside the 90 days
+        app(id=10, applied_at="2026-03-01", company="Umbrella"),
+    ]
+    verdict = judge(job(description=CAPPED), apps)
+    assert "application cap from the posting: 2 per 90 days, 1 used" in verdict.caveats
+
+
+def test_a_cap_from_the_profile_applies_through_company_aliases_and_the_posting_wins():
+    used = [app(id=7, company="Globex", applied_at="2026-01-10"),
+            app(id=8, company="Globex", applied_at="2025-06-01")]
+    held = judge(job(company="Globex Corp"), used)
+    assert held.reason.startswith("application cap from your profile: 2 per 365 days, 2 used")
+    stated = judge(job(company="Globex Corp", description=BODY + " A maximum of 5 applications within 30 days."), used)
+    assert "application cap from the posting: 5 per 30 days, 0 used" in stated.caveats
+
+
+def test_caps_can_be_switched_off():
+    off = {**CFG, "application_caps": {"read_postings": False, "companies": []}}
+    used = [app(id=7, applied_at="2026-01-10"), app(id=8, applied_at="2026-02-20")]
+    verdict = judge(job(description=CAPPED), used, off)
+    assert verdict.decision == "recommend"
+    assert not any("cap" in c for c in verdict.caveats)
+
+
+# --- must-have stack gaps: caveats only --------------------------------------
+
+
+GAPS = CFG["stack_gaps"]
+
+
+@pytest.mark.parametrize("text, found", [
+    ("Requirements\n- Expertise in Python", [("python", "- Expertise in Python")]),
+    ("- Go experience is a must", [("go", "- Go experience is a must")]),
+    ("- Proficient in one of Python or Kotlin",
+     [("python", "- Proficient in one of Python or Kotlin"), ("kotlin", "- Proficient in one of Python or Kotlin")]),
+    ("- Strong proficiency in Java, Python or Go", []),                  # a pick-one list he satisfies
+    ("- We use Python and Terraform", []),                               # no requirement wording
+    ("- Prior Python experience is helpful but not required", []),
+    ("- Strong Kotlin or similar", []),
+    ("- Become the go-to expert; go deep on strong fundamentals", []),
+    ("Requirements\n- 3+ years\nNice to have\n- Strong Python\n- Expert Terraform", []),
+    ("", []),
+    (None, []),
+])
+def test_stack_gaps(text, found):
+    assert recommend.stack_gaps(text, GAPS) == found
+
+
+def test_stack_gaps_keeps_the_first_sentence_for_each_term():
+    text = "- Expertise in Python\n- Strong Python skills required"
+    assert recommend.stack_gaps(text, GAPS) == [("python", "- Expertise in Python")]
+
+
+def test_a_stack_gap_is_a_caveat_never_a_hold_and_groups_terms_by_sentence():
+    body = BODY + "\n- Proficient in one of Python or Kotlin\n- Terraform is a must\n- Go is required"
+    verdict = judge(job(description=body))
+    assert verdict.decision == "recommend"
+    assert verdict.caveats == [
+        "requires python, kotlin: 'Proficient in one of Python or Kotlin'",
+        "requires terraform: 'Terraform is a must'",
+    ]                                                                   # max_shown is 2
+
+
+def test_a_long_requirement_is_cut_short_in_the_caveat():
+    long = "- Expertise in Python " + "and a great many other things " * 6
+    (note,) = recommend.stack_notes(job(description=long), CFG)
+    assert note.endswith("…'") and len(note) < 125
+
+
+def test_no_stack_terms_means_no_stack_caveats():
+    assert recommend.stack_notes(job(description="- Expertise in Python"), {**CFG, "stack_gaps": {}}) == []
+
+
+# --- senior signals: caveats only --------------------------------------------
+
+
+def test_pay_start_reads_the_lowest_bottom_of_range():
+    assert recommend.pay_start("NYC: $200,000 - $260,000. Remote: $190,000 - $240,000.") == 190000
+    assert recommend.pay_start("A $10,000 bonus.") is None
+    assert recommend.pay_ranges("$115-135K") == [(115000, 135000)]
+
+
+def test_a_pay_band_that_starts_high_is_a_caveat_not_a_hold():
+    verdict = judge(job(description="3+ years of experience. Pay $198,750 - $295,000."))
+    assert verdict.decision == "recommend"
+    assert "pay band starts at $198,750: reads senior" in verdict.caveats
+    assert not any("reads senior" in c for c in judge(job()).caveats)
+
+
+def test_duty_phrases_need_the_minimum_together():
+    one = judge(job(description=BODY + " You will mentor interns."))
+    two = judge(job(description=BODY + " You will mentor others and set technical direction."))
+    assert not any(c.startswith("senior duties") for c in one.caveats)
+    assert "senior duties: 'technical direction', 'mentor'" in two.caveats
+    assert two.decision == "recommend"
+
+
+def test_a_years_figure_the_scorer_did_not_read_is_a_caveat():
+    body = BODY + " 5+ years in developer productivity is the core of the role."
+    assert recommend.highest_years_asked(body) == 5
+    assert "asks for 5+ years somewhere in the requirements" in judge(job(description=body)).caveats
+    preferred = BODY + "\nNice to have\n- 8 years of leadership"
+    assert recommend.highest_years_asked(preferred) == 3
+    assert not any("years somewhere" in c for c in judge(job(description=preferred)).caveats)
+
+
+def test_senior_signals_switch_off_at_zero():
+    off = {**CFG, "senior_signals": {"pay_start": 0, "duty_min_hits": 0, "duty_phrases": ["mentor"], "years": 0}}
+    body = "5+ years in a specialty. 3+ years of experience. You mentor and mentor. Pay $200,000 - $260,000."
+    assert recommend.senior_notes(job(description=body), off, YEARS) == []

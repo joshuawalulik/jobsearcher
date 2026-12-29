@@ -233,6 +233,21 @@ def _in_spans(spans: list[tuple[int, int]], index: int) -> bool:
     return any(start <= index < end for start, end in spans)
 
 
+_SENTENCE = re.compile(r"[^.\n;!?]+")
+
+
+def sentences_outside_preferred(text: str) -> list[str]:
+    """The text's sentences and bullet lines, minus any that sit under
+    a preferred-style heading: what a posting asks for, not what it
+    would like."""
+    spans = _preferred_spans(text)
+    return [
+        m.group(0).strip()
+        for m in _SENTENCE.finditer(text)
+        if m.group(0).strip() and not _in_spans(spans, m.start())
+    ]
+
+
 def _is_sub_requirement(text: str, start: int) -> bool:
     before = text[max(0, start - 130):start]
     return bool(

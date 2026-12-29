@@ -1696,7 +1696,7 @@ def fetch_application_roles(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         """
         SELECT a.id, a.job_id, a.lane, COALESCE(a.applied_at, a.updated_at) AS since,
-               j.title, c.name AS company
+               a.applied_at, j.title, j.url, c.name AS company
         FROM applications a
         JOIN jobs j ON j.id = a.job_id JOIN companies c ON c.id = j.company_id
         ORDER BY a.id DESC

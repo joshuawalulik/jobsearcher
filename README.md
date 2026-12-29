@@ -138,10 +138,14 @@ disagree with, not baked into what you see.
 building a short list of undecided matches worth applying to, shown on the
 feed with one-click staging (a tracker card plus the role folder, after a
 check that the posting is still up). Pure rules in `recommend.py` hold a
-job back with its reason shown: a repost of a role already tracked, a
+job back with its reason shown: a repost of a role already tracked, the
+same posting under another name (matched by link or requisition number), a
 senior title, a labor-certification ad, too many office days, pay under
-the floor. A saved second opinion of skip can hold a job back or label a
-row, but never ranks one. Thresholds live in `profile.yaml`.
+the floor, a company's stated application cap already used up. Softer
+signals ride along as caveats instead: a must-have technology outside your
+paid experience, quoted from the requirements, and signs of a senior role
+behind a mid-level title. A saved second opinion of skip can hold a job
+back or label a row, but never ranks one. Thresholds live in `profile.yaml`.
 
 **Analytics** — Read-only SQL over your own funnel: reached-stage
 conversions, reply rate by score band, outcomes by resume version, the
