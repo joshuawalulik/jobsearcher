@@ -560,3 +560,6 @@ button.view-tab.active { background: var(--accent-soft); color: var(--accent); f
 .w-80 { width: 80%; } .w-81 { width: 81%; } .w-82 { width: 82%; } .w-83 { width: 83%; } .w-84 { width: 84%; } .w-85 { width: 85%; } .w-86 { width: 86%; } .w-87 { width: 87%; } .w-88 { width: 88%; } .w-89 { width: 89%; }
 .w-90 { width: 90%; } .w-91 { width: 91%; } .w-92 { width: 92%; } .w-93 { width: 93%; } .w-94 { width: 94%; } .w-95 { width: 95%; } .w-96 { width: 96%; } .w-97 { width: 97%; } .w-98 { width: 98%; } .w-99 { width: 99%; }
 .w-100 { width: 100%; }
+
+/* Dismissed page: why a sweep dismissed a row itself */
+.auto-dismissed { color: var(--muted); font-size: 12.5px; font-weight: 400; margin-top: 2px; }

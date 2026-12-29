@@ -390,6 +390,21 @@ def _indexed_copy(job: Mapping, apps: Sequence[Mapping], index: dict):
     return best[2], best[3]
 
 
+def tracked_copies(jobs: Sequence[Mapping], apps: Sequence[Mapping]) -> list[tuple[int, str]]:
+    """(job id, reason) for each job that is the same posting as a tracked
+    application under another row: the link or a requisition number
+    matches. Same company and title alone is not enough here, since a
+    reposted role can be worth a fresh look; that one only gets a flag."""
+    index = twin_index(apps, {})
+    found = []
+    for job in jobs:
+        hit = _indexed_copy(job, apps, index)
+        if hit is not None:
+            app, how = hit
+            found.append((job["id"], f"same posting as application {app['id']} ({app['lane']}): {how}"))
+    return found
+
+
 def _cap_for(job: Mapping, cfg: Mapping, aliases: Mapping) -> tuple[int, int, str] | None:
     """(limit, days, where it came from): the posting's own sentence
     first, then a cap typed into the profile for that company."""

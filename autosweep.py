@@ -41,9 +41,10 @@ def sweep_and_rescore(conn, profile: dict) -> dict:
     """Sweep all boards, rescore everything, record the run in sweep_runs.
 
     Shared by the launchd job and the UI sweep button. Returns
-    {"sweep": ..., "rescore": ..., "recommend": ...}: the two summary
-    dicts, plus the recommendation step's (None if it is switched off
-    or failed; it never fails the sweep).
+    {"sweep": ..., "rescore": ..., "copies": ..., "recommend": ...}: the
+    two summary dicts, how many feed rows were dismissed as copies of a
+    tracked posting, and the recommendation step's summary (None if it is
+    switched off or failed; it never fails the sweep).
     """
     started = datetime.now(timezone.utc)
     timings: dict[str, float] = {}
@@ -63,8 +64,22 @@ def sweep_and_rescore(conn, profile: dict) -> dict:
         rescore_passed=rescored["passed"],
         rescore_rejected=rescored["rejected"],
     )
+    copies = _timed("tracked copies", lambda: _dismiss_copies(conn, profile), timings)
     recommended = _timed("recommendations", lambda: _recommend(conn, profile, run_id), timings)
-    return {"sweep": swept, "rescore": rescored, "recommend": recommended, "timings": timings}
+    return {
+        "sweep": swept, "rescore": rescored, "copies": copies, "recommend": recommended,
+        "timings": timings,
+    }
+
+
+def _dismiss_copies(conn, profile: dict) -> int:
+    """Dismiss feed rows that are a tracked posting under another row.
+    Never fatal: a failure here must not lose the sweep."""
+    try:
+        return recommend_run.dismiss_copies(conn, profile)
+    except Exception as exc:
+        print(f"Dismissing tracked copies failed: {exc}", flush=True)
+        return 0
 
 
 def _recommend(conn, profile: dict, run_id: int) -> dict | None:
@@ -112,6 +127,12 @@ def main() -> None:
             f"{rescored['rejected']} rejected.",
             flush=True,
         )
+        if summary["copies"]:
+            print(
+                f"Dismissed {summary['copies']} feed jobs that copy a tracked posting "
+                "(listed on the Dismissed page).",
+                flush=True,
+            )
         if (profile.get("recommend") or {}).get("enabled"):
             print(recommend_run.format_summary(summary["recommend"]), flush=True)
         _timed("description trim", lambda: _trim_descriptions(conn, profile))

@@ -104,3 +104,22 @@ def test_init_db_migrates_pre_dismissed_at_schema(tmp_path):
     assert "dismissed_at" in columns
     db.init_db(conn)  # second run stays idempotent
     conn.close()
+
+
+def test_the_page_says_when_the_sweep_dismissed_a_row(client):
+    job_id = client.job_ids["payments"]
+    db.auto_dismiss_jobs(client.db, [(job_id, "same posting as application 7 (applied): the link matches")])
+    html = client.get("/dismissed").text
+    assert "By the sweep: same posting as application 7 (applied): the link matches" in html
+    assert client.post(f"/jobs/{job_id}/restore").status_code == 200
+    # Dismissed by hand afterwards, it is an ordinary dismissal again.
+    client.post(f"/jobs/{job_id}/dismiss")
+    assert "By the sweep" not in client.get("/dismissed").text
+
+
+def test_a_sweeps_own_dismissal_is_not_counted_as_the_days_triage(client):
+    ids = client.job_ids
+    db.auto_dismiss_jobs(client.db, [(ids["payments"], "same posting as application 7 (applied): the link matches")])
+    db.dismiss_job(client.db, ids["platform"])
+    counts = db.fetch_schedule_activity(client.db, "2000-01-01", "2999-01-01")["dismissed"]
+    assert sum(counts.values()) == 1
