@@ -19,12 +19,12 @@ score, the gates or the feed's order.
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Mapping, Sequence
 
 import outreach
 from scoring.score import detect_seniority
-from scoring.text import contains_keyword
+from scoring.text import contains_keyword, required_experience_years, sentences_outside_preferred
 
 RECOMMEND = "recommend"
 HOLD = "hold"
@@ -74,7 +74,20 @@ def pay_ceiling(text: str | None) -> int | None:
     ranges (one per location or level) give the highest top, so a
     posting is only called under the floor when every band is.
     """
-    tops = []
+    ranges = pay_ranges(text)
+    return max(high for _, high in ranges) if ranges else None
+
+
+def pay_start(text: str | None) -> int | None:
+    """The lowest bottom-of-range a posting states, or None. A band
+    that starts very high says the level the title doesn't."""
+    ranges = pay_ranges(text)
+    return min(low for low, _ in ranges) if ranges else None
+
+
+def pay_ranges(text: str | None) -> list[tuple[int, int]]:
+    """Every stated pay range as (low, high)."""
+    found = []
     for m in _PAY_RANGE.finditer(text or ""):
         low = _amount(m.group(1), m.group(2), m.group(3))
         # "$115-135K": the K belongs to both ends.
@@ -82,8 +95,8 @@ def pay_ceiling(text: str | None) -> int | None:
         if low is None and high is not None and not m.group(2):
             low = _amount(m.group(1), None, m.group(6))
         if low is not None and high is not None and high >= low:
-            tops.append(high)
-    return max(tops) if tops else None
+            found.append((low, high))
+    return found
 
 
 _SENTENCE = re.compile(r"[^.\n;!?]+")
@@ -132,10 +145,103 @@ def phrase_hits(text: str | None, phrases: Sequence[str]) -> list[str]:
     return [p for p in phrases if contains_keyword(text, p)]
 
 
+# A requisition number as boards print it: six or more digits standing
+# alone, with Workday's leading R allowed ("R0139261"). Digits inside a
+# longer word (a UUID, a slug) are not one.
+_REQ = re.compile(r"(?<![A-Za-z0-9])R?(\d{6,})(?![A-Za-z0-9])")
+_REQ_LINE = re.compile(r"^Req:\s*(\S+)", re.MULTILINE)
+
+
+def req_tokens(job: Mapping) -> set[str]:
+    """Requisition numbers a posting carries: in its link, and on the
+    'Req:' line a scraper adds when the board gives one."""
+    text = job.get("url") or ""
+    line = _REQ_LINE.search((job.get("description") or "")[:400])
+    if line:
+        text += " " + line.group(1)
+    return set(_REQ.findall(text))
+
+
+def _same_link(a: str | None, b: str | None) -> bool:
+    # The query string stays: many boards keep the posting's id there
+    # ("careers/job/?gh_jid=8367902"), so dropping it merges every job.
+    clean = lambda u: (u or "").split("#")[0].strip().rstrip("/").lower()
+    return bool(clean(a)) and clean(a) == clean(b)
+
+
+_CAP = re.compile(
+    r"\b(?:no more than|maximum of|max of|up to|limit of)\s+(\d{1,2})\s+(?:active\s+)?"
+    r"(?:applications?|roles?|positions?)\b[^.\n]{0,40}?"
+    r"\b(?:in any|in a|within|per|every)\s+(?:a\s+|the\s+)?(\d{1,3})[\s-]*(day|month|year)s?",
+    re.IGNORECASE,
+)
+_CAP_UNIT_DAYS = {"day": 1, "month": 30, "year": 365}
+
+
+def stated_cap(text: str | None) -> tuple[int, int] | None:
+    """An application cap the posting itself states, as (limit, days):
+    'no more than 3 applications in any 90 days' is (3, 90)."""
+    m = _CAP.search(text or "")
+    if not m:
+        return None
+    limit, days = int(m.group(1)), int(m.group(2)) * _CAP_UNIT_DAYS[m.group(3).lower()]
+    return (limit, days) if limit and days else None
+
+
+def stack_gaps(text: str | None, cfg: Mapping) -> list[tuple[str, str]]:
+    """Technologies the requirements ask for that the profile lists as
+    gaps, as (term, the sentence that asks). A sentence counts when it
+    sits outside the preferred section, names a gap term with requirement
+    wording (cues), names no technology the user does have (a pick-one
+    list they satisfy) and carries no softening wording. One sentence
+    per term, in the posting's order."""
+    terms = cfg.get("terms") or []
+    if not text or not terms:
+        return []
+    have, cues = cfg.get("have") or [], [c.lower() for c in cfg.get("cues") or []]
+    soft = [p.lower() for p in cfg.get("soft") or []]
+    ignore = cfg.get("ignore") or []
+    found: dict[str, str] = {}
+    for sentence in sentences_outside_preferred(text):
+        low = sentence.lower()
+        if not any(c in low for c in cues) or any(p in low for p in soft):
+            continue
+        if any(contains_keyword(sentence, h) for h in have):
+            continue
+        # Words that only look like a term ("go-to", "go deep") are blanked first.
+        cleaned = sentence
+        for phrase in ignore:
+            cleaned = re.sub(re.escape(phrase), " ", cleaned, flags=re.IGNORECASE)
+        for term in terms:
+            if term not in found and contains_keyword(cleaned, term):
+                found[term] = " ".join(sentence.split())
+    return list(found.items())
+
+
+_YEARS_ASKED = re.compile(r"(?<![\d.$])(\d{1,2})\s*\+?\s*(?:or more\s+)?years?\b", re.IGNORECASE)
+
+
+def highest_years_asked(text: str | None) -> int | None:
+    """The largest 'N years' figure outside the preferred section."""
+    figures = [
+        int(m.group(1))
+        for sentence in sentences_outside_preferred(text or "")
+        for m in _YEARS_ASKED.finditer(sentence)
+        if 1 <= int(m.group(1)) <= 15
+    ]
+    return max(figures) if figures else None
+
+
+def _quote(sentence: str, limit: int = 90) -> str:
+    sentence = sentence.lstrip("-*•·– ").strip()
+    return sentence if len(sentence) <= limit else sentence[: limit - 1].rstrip() + "…"
+
+
 # --- the screens ------------------------------------------------------------
 # Each returns a reason to hold the job back, or None. `apps` is every
 # tracked application as a mapping with id, company, title, lane and
-# since (ISO date the application last moved: applied_at, else updated).
+# since (ISO date the application last moved: applied_at, else updated),
+# plus url and applied_at where the copy and cap screens need them.
 
 
 def _days_since(since: str | None, today: date) -> int | None:
@@ -163,6 +269,109 @@ def same_role_reason(job: Mapping, apps: Sequence[Mapping], aliases: Mapping) ->
                 f"({app['lane']}{since}): a repost or a second copy"
             )
     return None
+
+
+def copy_reason(job: Mapping, apps: Sequence[Mapping]) -> str | None:
+    """The same posting already on the tracker under another row: its
+    link or its requisition number matches a tracked job's, whatever
+    the company and title say (a board's copy of a job added by hand,
+    or one req listed under a parent company and its brand)."""
+    tokens = req_tokens(job)
+    for app in apps:
+        if app.get("job_id") == job.get("id"):
+            continue
+        if _same_link(job.get("url"), app.get("url")):
+            return f"same posting as application {app['id']} ({app['lane']}): the link matches"
+        shared = tokens & req_tokens(app)
+        if shared:
+            return (
+                f"same posting as application {app['id']} ({app['lane']}): "
+                f"requisition {sorted(shared)[0]} matches"
+            )
+    return None
+
+
+def _cap_for(job: Mapping, cfg: Mapping, aliases: Mapping) -> tuple[int, int, str] | None:
+    """(limit, days, where it came from): the posting's own sentence
+    first, then a cap typed into the profile for that company."""
+    caps = cfg.get("application_caps") or {}
+    if caps.get("read_postings"):
+        stated = stated_cap(job.get("description"))
+        if stated:
+            return (*stated, "the posting")
+    for entry in caps.get("companies") or []:
+        if outreach.same_company(job["company"], entry.get("company", ""), aliases):
+            if entry.get("max") and entry.get("days"):
+                return (int(entry["max"]), int(entry["days"]), "your profile")
+    return None
+
+
+def cap_status(
+    job: Mapping, apps: Sequence[Mapping], cfg: Mapping, aliases: Mapping, today: date
+) -> tuple[str, bool] | None:
+    """The company's application cap and how much of it is used, as
+    (sentence, at the cap). Counts applications actually submitted
+    (applied_at set) at that company inside the window."""
+    cap = _cap_for(job, cfg, aliases)
+    if not cap:
+        return None
+    limit, days, source = cap
+    ages = sorted(
+        age
+        for app in apps
+        if app.get("applied_at")
+        and outreach.same_company(job["company"], app["company"], aliases)
+        and (age := _days_since(app["applied_at"], today)) is not None
+        and 0 <= age < days
+    )
+    text = f"application cap from {source}: {limit} per {days} days, {len(ages)} used"
+    if len(ages) < limit:
+        return text, False
+    # The slot that frees first belongs to the oldest application still counted.
+    frees = today + timedelta(days=days - ages[-1])
+    return f"{text}; the next slot opens {frees.isoformat()}", True
+
+
+def cap_reason(
+    job: Mapping, apps: Sequence[Mapping], cfg: Mapping, aliases: Mapping, today: date
+) -> str | None:
+    status = cap_status(job, apps, cfg, aliases, today)
+    return status[0] if status and status[1] else None
+
+
+def senior_notes(job: Mapping, cfg: Mapping, years_cfg: Mapping | None) -> list[str]:
+    """Signs of a senior role behind a mid-level title. Caveats only
+    (the user's call, Dec 29, 2026): on the jobs he pursued, duty wording
+    was wrong as often as right."""
+    signals = cfg.get("senior_signals") or {}
+    text = job.get("description")
+    notes = []
+    start, bar = pay_start(text), signals.get("pay_start", 0)
+    if bar and start is not None and start >= bar:
+        notes.append(f"pay band starts at ${start:,}: reads senior")
+    hits = phrase_hits(text, signals.get("duty_phrases") or [])
+    need = signals.get("duty_min_hits", 0)
+    if need and len(hits) >= need:
+        notes.append("senior duties: " + ", ".join(f"'{h}'" for h in hits[:3]))
+    years_bar = signals.get("years", 0)
+    asked, read = highest_years_asked(text), required_experience_years(text or "")
+    if years_bar and asked is not None and asked >= years_bar and (read is None or read < years_bar):
+        notes.append(f"asks for {asked}+ years somewhere in the requirements")
+    return notes
+
+
+def stack_notes(job: Mapping, cfg: Mapping) -> list[str]:
+    """Must-have technologies outside paid experience. Caveats only
+    (the user's call, Dec 29, 2026)."""
+    gaps = cfg.get("stack_gaps") or {}
+    limit = gaps.get("max_shown", 2)
+    by_sentence: dict[str, list[str]] = {}
+    for term, sentence in stack_gaps(job.get("description"), gaps):
+        by_sentence.setdefault(sentence, []).append(term)
+    return [
+        f"requires {', '.join(terms)}: '{_quote(sentence)}'"
+        for sentence, terms in list(by_sentence.items())[: limit or None]
+    ]
 
 
 def company_note(
@@ -252,12 +461,21 @@ def fit_reason(job: Mapping, cfg: Mapping) -> str | None:
 
 
 def caveats_for(
-    job: Mapping, apps: Sequence[Mapping], cfg: Mapping, aliases: Mapping, today: date
+    job: Mapping,
+    apps: Sequence[Mapping],
+    cfg: Mapping,
+    aliases: Mapping,
+    today: date,
+    years_cfg: Mapping | None = None,
 ) -> list[str]:
     """Things worth knowing before applying that don't hold a job back."""
     notes = []
     if company := company_note(job, apps, cfg, aliases, today):
         notes.append(company)
+    if cap := cap_status(job, apps, cfg, aliases, today):
+        notes.append(cap[0])
+    notes += stack_notes(job, cfg)
+    notes += senior_notes(job, cfg, years_cfg)
     for label, phrases in (cfg.get("caveat_phrases") or {}).items():
         hits = phrase_hits(job["description"], phrases)
         if hits:
@@ -289,12 +507,14 @@ def judge(
     order that puts the plainest reason first."""
     reason = (
         same_role_reason(job, apps, aliases)
+        or copy_reason(job, apps)
         or snooze_reason(job, aliases)
         or visa_ad_reason(job, cfg)
         or title_reason(job, cfg)
         or level_reason(job, cfg, years_cfg)
         or office_reason(job, cfg)
         or pay_reason(job, cfg)
+        or cap_reason(job, apps, cfg, aliases, today)
         or fit_reason(job, cfg)
     )
     if reason:
@@ -303,7 +523,7 @@ def judge(
     return Verdict(
         RECOMMEND,
         f"scored {score:g} (bar {cfg.get('min_score', 0):g}) and passed every screen",
-        caveats_for(job, apps, cfg, aliases, today),
+        caveats_for(job, apps, cfg, aliases, today, years_cfg),
     )
 
 

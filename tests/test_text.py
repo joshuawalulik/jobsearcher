@@ -312,3 +312,18 @@ def test_digit_jumping_finds_what_finditer_finds(text):
 def test_years_in_capitals_still_read():
     assert required_experience_years("5+ YEARS OF EXPERIENCE REQUIRED") == 5
     assert required_experience_years("3+ YRS EXPERIENCE") == 3
+
+
+def test_sentences_outside_preferred_drops_the_preferred_section():
+    from scoring.text import sentences_outside_preferred
+
+    body = (
+        "Requirements\n- Expertise in Java. Strong SQL\n- 3+ years\n"
+        "Nice to have\n- Python\n- Go\n"
+        "Benefits\nHealth cover; a stipend"
+    )
+    assert sentences_outside_preferred(body) == [
+        "Requirements", "- Expertise in Java", "Strong SQL", "- 3+ years",
+        "Benefits", "Health cover", "a stipend",
+    ]
+    assert sentences_outside_preferred("") == []

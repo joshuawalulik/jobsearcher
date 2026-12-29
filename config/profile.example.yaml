@@ -286,6 +286,110 @@ recommend:             # after each sweep: a short list of jobs worth applying t
   # A second opinion of "skip" holds a job back. Opinions are written in a
   # Claude session, so they only ever hold back or label: never rank.
   hold_skip_verdicts: true
+  # Application caps: held at the cap, shown as a count below it. Counts
+  # applications you submitted at that company inside the window.
+  application_caps:
+    read_postings: true  # read "no more than 3 applications in any 90 days" from the posting
+    companies: []        # caps a posting doesn't state: {company: Name, max: 3, days: 365}
+  # Must-have technologies outside paid experience: a caveat, never a hold.
+  # A requirement sentence counts when it names a term with a cue word,
+  # names nothing from `have`, and carries no softening wording.
+  stack_gaps:
+    max_shown: 2
+    terms:
+      - python
+      - django
+      - golang
+      - go
+      - ruby on rails
+      - rails
+      - ruby
+      - kotlin
+      - react native
+      - swift
+      - rust
+      - scala
+      - c++
+      - php
+      - elixir
+      - aws
+      - kubernetes
+      - terraform
+      - spark
+    have:
+      - java
+      - javascript
+      - typescript
+      - c#
+      - .net
+      - node
+      - node.js
+      - react
+      - spring
+    cues:
+      - must
+      - require
+      - expert
+      - proficien
+      - strong
+      - deep
+      - production
+      - fluen
+      - extensive
+      - hands-on
+      - hands on
+      - mastery
+      - advanced
+    soft:
+      - nice to have
+      - bonus
+      - preferred
+      - preferably
+      - ideally
+      - familiarity
+      - exposure
+      - or similar
+      - or equivalent
+      - or another
+      - or other
+      - such as
+      - e.g
+      - not required
+      - helpful
+      - willingness
+      - a plus
+    ignore:
+      - go-to
+      - go to
+      - go deep
+      - go live
+      - go above
+      - go beyond
+      - go further
+      - go on-call
+      - go on call
+  # Signs of a senior role behind a mid-level title: caveats, never holds.
+  senior_signals:
+    pay_start: 190000    # every stated range starts at or above this; 0 = off
+    duty_min_hits: 2     # this many duty phrases together; 0 = off
+    duty_phrases:
+      - technical direction
+      - technical strategy
+      - technical vision
+      - lead complex
+      - technical lead
+      - own the roadmap
+      - roadmap ownership
+      - establish best practices
+      - mentor
+      - drive high leverage
+      - lead projects
+      - independently lead
+      - lead a team
+      - architectural decisions
+      - architecture decisions
+      - lead initiatives
+    years: 5             # a years figure this high that the scorer didn't read; 0 = off
   company_note:        # another application at the company: a caveat, never a hold
     open_lanes: [considering, ready, applied, interviewing, offer]
     rejected_days: 60  # a rejection is mentioned for this long; 0 = never
