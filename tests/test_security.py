@@ -682,3 +682,73 @@ def test_ordinary_board_names_still_parse(url, slug):
     from scrapers import lookup
 
     assert lookup.parse_job_url(url)[1] == slug
+
+
+# --- a refusal's wording is the app's own, never an exception's --------------------
+# Code scanning blocks the public pull request when a route answers with an
+# exception's text (it can carry a file path or another service's error),
+# and it does so after every other check is green. Catch it here first.
+
+import ast  # noqa: E402
+
+ROUTE_MODULES = ["app.py", "demo.py", "security.py"]
+
+
+def exception_text_in_responses(source: str) -> list[int]:
+    """Lines where a caught exception is handed to a response constructor.
+
+    Template responses are left out: they render a page around a rule's
+    own wording, which is how refusals reach a form. So is err.reason, the
+    attribute a refusal type keeps for text its own module wrote."""
+    hits = []
+    for handler in ast.walk(ast.parse(source)):
+        if not isinstance(handler, ast.ExceptHandler) or not handler.name:
+            continue
+        for call in ast.walk(handler):
+            if not isinstance(call, ast.Call):
+                continue
+            func = call.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if not name.endswith("Response") or name == "TemplateResponse":
+                continue
+            given = [*call.args, *(kw.value for kw in call.keywords)]
+            nodes = [node for arg in given for node in ast.walk(arg)]
+            reasons = {id(node.value) for node in nodes
+                       if isinstance(node, ast.Attribute) and node.attr == "reason"}
+            if any(isinstance(node, ast.Name) and node.id == handler.name
+                   and id(node) not in reasons for node in nodes):
+                hits.append(call.lineno)
+    return hits
+
+
+@pytest.mark.parametrize("module", ROUTE_MODULES)
+def test_no_response_is_built_from_an_exception(module):
+    source = (Path(app_module.__file__).parent / module).read_text()
+    assert exception_text_in_responses(source) == [], (
+        f"{module} answers with an exception's text. Choose the wording in the "
+        "route, or raise a refusal type with a reason attribute, and log the error."
+    )
+
+
+def test_the_check_sees_the_shapes_that_were_flagged():
+    flagged = '''
+def route():
+    try:
+        work()
+    except ValueError as exc:
+        return PlainTextResponse(str(exc), status_code=409)
+    except OSError as err:
+        return responses.JSONResponse({"error": f"failed: {err}"})
+'''
+    fine = '''
+def route():
+    try:
+        work()
+    except Refused as err:
+        log.exception("refused")
+        return PlainTextResponse(err.reason, status_code=409)
+    except ValueError as exc:
+        return templates.TemplateResponse(request, "form.html", {"error": str(exc)})
+'''
+    assert exception_text_in_responses(flagged) == [6, 8]
+    assert exception_text_in_responses(fine) == []
