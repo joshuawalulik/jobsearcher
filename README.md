@@ -215,6 +215,7 @@ pip install --require-hashes -r requirements.txt -r requirements-dev.txt
 cp config/profile.example.yaml config/profile.yaml   # then make it yours
 python -m scrapers.sweep        # first sweep (the example profile watches a few well-known boards)
 python -m scrapers.sweep --company "Name" --rescore   # later: one board only (--list shows the names)
+python -m backup                                       # write today's backup archive now (backup.dir in the profile; off when empty)
 uvicorn app:app --reload        # http://127.0.0.1:8000
 ```
 

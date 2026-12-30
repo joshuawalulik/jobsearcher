@@ -11,6 +11,7 @@ a sweep without a rescore leaves new postings invisible.
 import time
 from datetime import datetime, timezone
 
+import backup
 import contact_sync
 import db
 import email_sync
@@ -141,6 +142,7 @@ def main() -> None:
         _timed("contact mail sync", lambda: _contact_sync(conn, profile))
     finally:
         conn.close()
+    _timed("backup", lambda: _backup(profile))
     _timed("dependency pull", _pull_dependency_bump)
     total = (datetime.now(timezone.utc) - started).total_seconds()
     print(f"  time: whole run {int(total // 60)}m {int(total % 60):02d}s", flush=True)
@@ -168,6 +170,17 @@ def _contact_sync(conn, profile: dict) -> None:
         print(contact_sync.format_summary(contact_sync.sync(conn, profile, secrets=secrets)), flush=True)
     except Exception as exc:
         print(f"Contact mail sync failed: {exc}", flush=True)
+
+
+def _backup(profile: dict) -> None:
+    """Write the day's backup archive; never fatal, and silent when off."""
+    try:
+        result = backup.run(profile)
+    except Exception as exc:
+        print(f"Backup failed: {exc}", flush=True)
+        return
+    if result is not None:
+        print(backup.format_result(result), flush=True)
 
 
 def _pull_dependency_bump() -> None:
