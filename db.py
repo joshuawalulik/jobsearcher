@@ -163,6 +163,32 @@ CREATE TABLE IF NOT EXISTS recommendations (
     UNIQUE (sweep_run_id, job_id)
 );
 
+-- Leads from the daily search of job sites the sweep can't read (LinkedIn,
+-- Built In, ZipRecruiter), saved by `python -m external_leads save`. key is
+-- the site plus its posting id, so a posting is stored once. A lead is only
+-- a pointer until the user tracks it, which makes a hand-added job.
+CREATE TABLE IF NOT EXISTS external_leads (
+    id           INTEGER PRIMARY KEY,
+    key          TEXT NOT NULL UNIQUE,
+    site         TEXT NOT NULL,
+    company      TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    location     TEXT,
+    pay          TEXT,
+    years        TEXT,
+    url          TEXT,              -- the posting on the job site
+    employer_url TEXT,              -- the employer's own posting, when found
+    board        TEXT,              -- ats/slug, when the employer has a board
+    why          TEXT,
+    gap          TEXT,
+    description  TEXT,
+    status       TEXT NOT NULL DEFAULT 'new'
+                 CHECK (status IN ('new', 'tracked', 'dismissed')),
+    job_id       INTEGER REFERENCES jobs(id),  -- the hand-added job, once tracked
+    found_on     TEXT NOT NULL DEFAULT (date('now', 'localtime')),
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Outreach CRM: recruiter and referral contacts. name and company are
 -- nullable for firm-only rows; follow-up dates are computed by outreach.py,
 -- never stored. peer_history is someone else's experience with the contact,
@@ -795,6 +821,57 @@ def fetch_fit_queue(
         """ + _MATCH_WHERE + _MATCH_UNDECIDED  # nosec B608: constant clauses; values are bound
     sql += " AND j.fit_verdict IS NULL AND j.score >= ? ORDER BY j.score DESC, j.id LIMIT ?"
     return conn.execute(sql, (min_score, limit)).fetchall()
+
+
+LEAD_FIELDS = ("site", "company", "title", "location", "pay", "years", "url",
+               "employer_url", "board", "why", "gap", "description")
+
+
+def save_external_lead(conn: sqlite3.Connection, key: str, fields: dict) -> bool:
+    """Store one lead. False when that posting is already on file, whatever
+    its status, so a dismissed lead never comes back."""
+    values = [fields.get(name) for name in LEAD_FIELDS]
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO external_leads (key, " + ", ".join(LEAD_FIELDS) + ")"
+        " VALUES (?" + ", ?" * len(LEAD_FIELDS) + ")",  # nosec B608: constant column names
+        [key, *values],
+    )
+    conn.commit()
+    return cur.rowcount == 1
+
+
+def fetch_external_leads(conn: sqlite3.Connection, status: str = "new", limit: int = 200):
+    """Leads in one status: newest day first, and within a day in the
+    order the search filed them, which is best first."""
+    return conn.execute(
+        "SELECT * FROM external_leads WHERE status = ? ORDER BY found_on DESC, id LIMIT ?",
+        (status, limit),
+    ).fetchall()
+
+
+def get_external_lead(conn: sqlite3.Connection, lead_id: int):
+    return conn.execute("SELECT * FROM external_leads WHERE id = ?", (lead_id,)).fetchone()
+
+
+def count_external_leads(conn: sqlite3.Connection, status: str = "new") -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM external_leads WHERE status = ?", (status,)
+    ).fetchone()[0]
+
+
+def external_lead_keys(conn: sqlite3.Connection) -> list[str]:
+    return [row[0] for row in conn.execute("SELECT key FROM external_leads ORDER BY key")]
+
+
+def set_external_lead_status(
+    conn: sqlite3.Connection, lead_id: int, status: str, job_id: int | None = None
+) -> bool:
+    cur = conn.execute(
+        "UPDATE external_leads SET status = ?, job_id = COALESCE(?, job_id) WHERE id = ?",
+        (status, job_id, lead_id),
+    )
+    conn.commit()
+    return cur.rowcount == 1
 
 
 def get_state(conn: sqlite3.Connection, key: str) -> str | None:

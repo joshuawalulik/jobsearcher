@@ -573,7 +573,7 @@ _NOT_FUZZED = {"/sweep", "/email/sync", "/profile", "/jobs/lookup"}
 def test_garbage_in_any_field_is_refused_cleanly_and_breaks_no_page(site):
     ids = _ids(site)
     fill = {"job_id": ids["job"], "app_id": ids["app"], "contact_id": ids["contact"],
-            "sid": ids["suggestion"]}
+            "sid": ids["suggestion"], "lead_id": 1}
     for path in _write_routes():
         if path in _NOT_FUZZED:
             continue

@@ -178,6 +178,11 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); ou
 button.link { background: none; border: 0; padding: 0; height: auto; color: var(--accent); font: inherit; cursor: pointer; }
 button.link[aria-current] { color: var(--ink); font-weight: 600; }
 .rec-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lead-row { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
+.lead-row:first-child { border-top: 0; }
+.lead-row h3 a { color: var(--ink); text-decoration: none; }
+.lead-row h3 a:hover { color: var(--accent); }
+.lead-row .rec-why a { color: var(--muted); }
 
 .report { position: sticky; top: 0; height: 100vh; overflow: auto; background: var(--card); border-left: 1px solid var(--line); }
 .p-head { padding: 20px 22px 16px; border-bottom: 1px solid var(--line); }

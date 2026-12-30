@@ -26,6 +26,7 @@ import contact_sync
 import db
 import demo
 import email_sync
+import external_leads
 import outreach
 import apply_run
 import profile_io
@@ -687,6 +688,73 @@ def recommended_dismiss(
     if not db.dismiss_job(conn, job_id):
         raise HTTPException(status_code=404, detail=f"no job with id {job_id}")
     return _recommended_response(request, conn, run=run, dismissed=job_id)
+
+
+_LEADS_CHANGED = {"HX-Trigger": "leadsChanged"}
+DECIDED_LEADS = 30
+
+
+def _lead_view(row) -> dict:
+    """A lead for the page: links checked again on the way out."""
+    lead = dict(row)
+    lead["site_url"] = security.clean_url(lead["url"]) if lead["url"] else None
+    lead["employer_link"] = (
+        security.clean_url(lead["employer_url"]) if lead["employer_url"] else None)
+    lead["best_url"] = lead["employer_link"] or lead["site_url"]
+    return lead
+
+
+def _leads_context(conn) -> dict:
+    search = external_leads.last_search(conn)
+    if search and search.get("when"):
+        search = {"sites": [], "skipped": [], "seen": None, "added": 0, **search,
+                  "ago": _ago(search["when"])}
+    else:
+        search = None
+    decided = [
+        _lead_view(row)
+        for status in ("tracked", "dismissed")
+        for row in db.fetch_external_leads(conn, status, DECIDED_LEADS)
+    ]
+    decided.sort(key=lambda lead: (lead["found_on"], lead["id"]), reverse=True)
+    return {
+        "leads": [_lead_view(row) for row in db.fetch_external_leads(conn)],
+        "decided": decided[:DECIDED_LEADS],
+        "search": search,
+    }
+
+
+@app.get("/leads", response_class=HTMLResponse)
+def leads_page(request: Request, conn=Depends(get_db)):
+    return templates.TemplateResponse(request, "leads.html", _leads_context(conn))
+
+
+@app.get("/leads/count", response_class=HTMLResponse)
+def leads_count(conn=Depends(get_db)):
+    """Nav badge. Empty when nothing is waiting, so CSS can hide it."""
+    total = db.count_external_leads(conn)
+    return HTMLResponse(str(total) if total else "")
+
+
+def _leads_body(request: Request, conn) -> Response:
+    """The redrawn list after a decision; the header refreshes the nav count."""
+    return templates.TemplateResponse(
+        request, "_leads_body.html", _leads_context(conn), headers=_LEADS_CHANGED)
+
+
+@app.post("/leads/{lead_id}/track", response_class=HTMLResponse)
+def lead_track(lead_id: int, request: Request, conn=Depends(get_db)) -> Response:
+    job_id = external_leads.track(conn, lead_id, load_profile(PROFILE_PATH)["scoring"])
+    if job_id is None:
+        return PlainTextResponse("That lead is already decided or doesn't exist.", status_code=409)
+    return _leads_body(request, conn)
+
+
+@app.post("/leads/{lead_id}/dismiss", response_class=HTMLResponse)
+def lead_dismiss(lead_id: int, request: Request, conn=Depends(get_db)) -> Response:
+    if not external_leads.dismiss(conn, lead_id):
+        return PlainTextResponse("That lead is already decided or doesn't exist.", status_code=409)
+    return _leads_body(request, conn)
 
 
 def _app_dict(row) -> dict:

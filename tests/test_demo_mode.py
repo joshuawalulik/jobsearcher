@@ -50,6 +50,8 @@ PAGES = {
     "/rejected": "location",
     "/rejected/groups": "location",
     "/dismissed": "Restore",
+    "/leads": "No leads waiting",
+    "/leads/count": "",
     "/profile": "Acme Corp",
     "/conversations/priya-raman.md": "Priya",
 }
