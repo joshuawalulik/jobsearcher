@@ -147,6 +147,12 @@ paid experience, quoted from the requirements, and signs of a senior role
 behind a mid-level title. A saved second opinion of skip can hold a job
 back or label a row, but never ranks one. Thresholds live in `profile.yaml`.
 
+**Leads from outside the sweep** — A daily Claude session can search job
+sites the scrapers don't read and file what it keeps with `python -m
+external_leads save`. The Leads page lists them with the reason and what to
+know first; Track makes a hand-added tracker card, Dismiss drops it for
+good. A lead is never gated, scored in the feed or ranked.
+
 **Analytics** — Read-only SQL over your own funnel: reached-stage
 conversions, reply rate by score band, outcomes by resume version, the
 applied-within-48h effect, and which keywords correlate with advancing.

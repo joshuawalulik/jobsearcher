@@ -1,0 +1,65 @@
+{# The Leads page's whole body, so Track and Dismiss can swap it and the
+   count, list and Decided list never go stale. hx-sync queues two quick
+   clicks so the slower answer can't redraw from before the other. #}
+<div id="leads-body" hx-sync="this:queue all">
+<header class="page-head">
+  <h1>Leads</h1>
+  <span class="hint">{{ leads | length }} waiting</span>
+</header>
+<p class="hint">Jobs found by the daily search of LinkedIn, Built In and ZipRecruiter at companies the
+sweep doesn't watch. A lead isn't scored or ranked. Track adds it to the tracker as a hand-added
+card in Considering; Dismiss drops it for good.</p>
+<div class="stamp">
+  {% if search %}
+  <span>Searched {{ search.ago }}</span>
+  {% if search.sites %}<span>{{ search.sites | join(', ') }}</span>{% endif %}
+  {% if search.seen is not none %}<span>{{ search.seen }} postings looked at</span>{% endif %}
+  <span>{{ search.added }} new lead{{ 's' if search.added != 1 }}</span>
+  {% for line in search.skipped %}<span class="sync-failed">Skipped {{ line }}</span>{% endfor %}
+  {% else %}
+  <span>No search has reported yet.</span>
+  {% endif %}
+</div>
+{% if leads %}
+<section class="recs leads" aria-label="Leads waiting">
+  {% for lead in leads %}
+  <article class="rec-row lead-row">
+    <div>
+      <h3>{% if lead.best_url %}<a href="{{ lead.best_url }}" target="_blank" rel="noopener">{{ lead.title }}</a>{% else %}{{ lead.title }}{% endif %}</h3>
+      <p class="meta">
+        {{ lead.company }}{% if lead.location %} · {{ lead.location }}{% endif %}
+        {% if lead.pay %} · {{ lead.pay }}{% endif %}{% if lead.years %} · {{ lead.years }}{% endif %}
+        <span class="pill status-excused">{{ lead.site }}</span>
+        {% if lead.board %}<span class="pill status-now" title="The employer has a board the sweep could watch">{{ lead.board }}</span>{% endif %}
+      </p>
+      {% if lead.why %}<p class="rec-why">{{ lead.why }}</p>{% endif %}
+      {% if lead.gap %}<p class="rec-why"><span class="rec-caveat">{{ lead.gap }}</span></p>{% endif %}
+      <p class="rec-why">Found {{ lead.found_on | short_date }}
+        {% if lead.site_url %} · <a href="{{ lead.site_url }}" target="_blank" rel="noopener">on {{ lead.site }}</a>{% endif %}
+        {% if lead.employer_link %} · <a href="{{ lead.employer_link }}" target="_blank" rel="noopener">employer posting</a>{% endif %}
+      </p>
+    </div>
+    <span class="act">
+      <button class="sm primary" hx-post="/leads/{{ lead.id }}/track" hx-target="#leads-body"
+              hx-swap="outerHTML" hx-disabled-elt="this">Track</button>
+      <button class="sm" hx-post="/leads/{{ lead.id }}/dismiss" hx-target="#leads-body"
+              hx-swap="outerHTML">Dismiss</button>
+    </span>
+  </article>
+  {% endfor %}
+</section>
+{% else %}
+<p class="empty">No leads waiting.</p>
+{% endif %}
+{% if decided %}
+<details class="recs-more">
+  <summary>Decided ({{ decided | length }})</summary>
+  <ul>
+    {% for lead in decided %}
+    <li>{% if lead.best_url %}<a href="{{ lead.best_url }}" target="_blank" rel="noopener">{{ lead.company }} · {{ lead.title }}</a>{% else %}{{ lead.company }} · {{ lead.title }}{% endif %}
+        <span class="hint">{{ 'on the tracker' if lead.status == 'tracked' else 'dismissed' }} · found {{ lead.found_on | short_date }}</span></li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+</div>

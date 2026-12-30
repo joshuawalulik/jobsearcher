@@ -58,6 +58,8 @@ SANDBOX_ROUTES = frozenset({
     "/recommended/stage-all",
     "/recommended/{job_id}/stage",
     "/recommended/{job_id}/dismiss",
+    "/leads/{lead_id}/track",
+    "/leads/{lead_id}/dismiss",
     "/applications/{app_id}",
     "/applications/{app_id}/lane",
     "/applications/{app_id}/untrack",
