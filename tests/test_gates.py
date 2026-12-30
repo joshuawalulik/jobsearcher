@@ -198,6 +198,58 @@ def test_clearance_in_description_rejects(gates_cfg):
     assert result.reasons == ["clearance: posting mentions 'TS/SCI', 'polygraph'"]
 
 
+@pytest.fixture
+def clearance_cfg(gates_cfg):
+    gates_cfg["clearance_ignore_phrases"] = ["Polygraph Protection"]
+    gates_cfg["clearance_obtain_phrases"] = ["to obtain", "obtain one"]
+    gates_cfg["clearance_upgrade_phrases"] = ["with eligibility"]
+    return gates_cfg
+
+
+def test_clearance_legal_notice_is_not_a_demand(clearance_cfg):
+    notice = "View posters: Employee Polygraph Protection Act (EPPA) Poster."
+    assert check_gates(job(description=notice), clearance_cfg, now=NOW).passed
+    both = notice + "\nA polygraph is required."
+    assert check_gates(job(description=both), clearance_cfg, now=NOW).reasons == [
+        "clearance: posting mentions 'polygraph'"
+    ]
+
+
+def test_clearance_offered_on_the_job_passes(clearance_cfg):
+    offered = "An active TS/SCI security clearance, or eligibility and willingness to obtain one."
+    assert check_gates(job(description=offered), clearance_cfg, now=NOW).passed
+
+
+def test_clearance_demanded_elsewhere_still_rejects(clearance_cfg):
+    text = (
+        "Willingness to obtain a Top Secret clearance.\n"
+        "This role requires an active TS/SCI clearance."
+    )
+    assert check_gates(job(description=text), clearance_cfg, now=NOW).reasons == [
+        "clearance: posting mentions 'TS/SCI'"
+    ]
+
+
+def test_clearance_already_held_rejects_despite_obtain_wording(clearance_cfg):
+    text = "Active Top Secret clearance with eligibility and willingness to obtain SCI."
+    assert check_gates(job(description=text), clearance_cfg, now=NOW).reasons == [
+        "clearance: posting mentions 'top secret'"
+    ]
+
+
+def test_clearance_in_title_rejects_whatever_the_body_offers(clearance_cfg):
+    cleared = job(
+        title="Software Engineer (TS/SCI)",
+        description="Ability to obtain a TS/SCI clearance.",
+    )
+    assert not check_gates(cleared, clearance_cfg, now=NOW).passed
+
+
+def test_clearance_lists_missing_keeps_plain_keyword_match(gates_cfg):
+    offered = "Active TS/SCI clearance, or willingness to obtain one."
+    assert not check_gates(job(description=offered), gates_cfg, now=NOW).passed
+
+
 # --- posting age ------------------------------------------------------------
 
 def test_fresh_posting_passes(gates_cfg):

@@ -119,6 +119,30 @@ gates:                # Stage 1 — drop, don't score
     - TS/SCI
     - "top secret"
     - polygraph
+  # Wording that looks like a clearance keyword and isn't: blanked before
+  # the keywords are matched (a legal notice naming the poster for the
+  # Employee Polygraph Protection Act is not a polygraph demand).
+  clearance_ignore_phrases:
+    - Polygraph Protection
+  # A sentence with one of these offers the clearance on the job ("or
+  # willingness to obtain one"), so its keywords don't reject. Empty list =
+  # every mention rejects.
+  clearance_obtain_phrases:
+    - to obtain
+    - obtain or
+    - obtain and
+    - obtain/upgrade
+    - obtain a
+    - obtain an
+    - obtain one
+    - will sponsor
+  # ...unless the sentence also has one of these: "active Top Secret with
+  # eligibility to obtain SCI" asks for a clearance already held.
+  clearance_upgrade_phrases:
+    - with eligibility
+    - with ability
+    - with the ability
+    - with willingness
   # Drop postings first posted more than this many days ago. 0 disables —
   # the delisted gate still drops dead links via last_seen.
   max_posting_age_days: 0

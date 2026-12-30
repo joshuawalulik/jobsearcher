@@ -49,6 +49,15 @@ and every job is re-scored on save.</p>
         <label>Clearance keywords <small>one per line</small>
           <textarea name="gates.clearance_keywords" rows="4">{{ v['gates.clearance_keywords'] }}</textarea>
         </label>
+        <label>Not a clearance <small>wording to ignore, e.g. a legal poster notice</small>
+          <textarea name="gates.clearance_ignore_phrases" rows="2">{{ v['gates.clearance_ignore_phrases'] }}</textarea>
+        </label>
+        <label>Clearance offered <small>a sentence with one of these doesn't reject</small>
+          <textarea name="gates.clearance_obtain_phrases" rows="4">{{ v['gates.clearance_obtain_phrases'] }}</textarea>
+        </label>
+        <label>Clearance already held <small>overrides the list above</small>
+          <textarea name="gates.clearance_upgrade_phrases" rows="3">{{ v['gates.clearance_upgrade_phrases'] }}</textarea>
+        </label>
         <label>Max posting age (days) <small>0 disables</small>
           <input type="number" name="gates.max_posting_age_days" value="{{ v['gates.max_posting_age_days'] }}" min="0" required>
         </label>

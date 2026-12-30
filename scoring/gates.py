@@ -7,10 +7,16 @@ callers can both display and aggregate rejections. All failing gates are
 reported, not just the first.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from scoring.text import contains_keyword, matching_keywords, required_experience_years
+from scoring.text import (
+    contains_keyword,
+    keyword_pattern,
+    matching_keywords,
+    required_experience_years,
+)
 
 UTC_FORMAT = "%Y-%m-%d %H:%M:%S"  # matches SQLite datetime('now')
 
@@ -99,8 +105,40 @@ def _work_type_reason(location: str | None, work_cfg: dict) -> str | None:
     return None
 
 
-def _clearance_reason(text: str, clearance_keywords: list[str]) -> str | None:
+# A clearance mention is weighed one sentence at a time, so "an active
+# TS/SCI clearance is required" still rejects a posting that elsewhere says
+# the company supports the process.
+_CLEARANCE_SENTENCE = re.compile(r"[^.\n;!?•]+")
+
+
+def _clearance_reason(
+    text: str,
+    clearance_keywords: list[str],
+    ignore_phrases: list[str] | None = None,
+    obtain_phrases: list[str] | None = None,
+    upgrade_phrases: list[str] | None = None,
+) -> str | None:
+    """Reject postings that demand a security clearance the candidate lacks.
+
+    ignore_phrases are blanked before matching (a legal notice that names
+    the Employee Polygraph Protection Act is not a polygraph demand). A
+    sentence that carries one of obtain_phrases offers the clearance on the
+    job ("or willingness to obtain one"), so its keywords don't count,
+    unless it also carries one of upgrade_phrases: "active Top Secret with
+    eligibility to obtain SCI" asks for a clearance already held. Empty or
+    missing lists give the plain keyword match.
+    """
+    for phrase in ignore_phrases or []:
+        text = keyword_pattern(phrase).sub(" ", text)
     hits = matching_keywords(text, clearance_keywords)
+    if hits and obtain_phrases:
+        demanded = [
+            sentence
+            for sentence in _CLEARANCE_SENTENCE.findall(text)
+            if not matching_keywords(sentence, obtain_phrases)
+            or matching_keywords(sentence, upgrade_phrases or [])
+        ]
+        hits = [kw for kw in hits if any(contains_keyword(s, kw) for s in demanded)]
     if not hits:
         return None
     listed = ", ".join(f"'{kw}'" for kw in hits)
@@ -186,7 +224,13 @@ def check_gates(job: dict, gates_cfg: dict, *, now: datetime) -> GateResult:
                 gates_cfg.get("allowed_locations_exact") or [],
             ),
             _work_type_reason(location, gates_cfg["work_type"]),
-            _clearance_reason(f"{title}\n{description}", gates_cfg["clearance_keywords"]),
+            _clearance_reason(
+                f"{title}\n{description}",
+                gates_cfg["clearance_keywords"],
+                gates_cfg.get("clearance_ignore_phrases") or [],
+                gates_cfg.get("clearance_obtain_phrases") or [],
+                gates_cfg.get("clearance_upgrade_phrases") or [],
+            ),
             _snoozed_company_reason(
                 job.get("company"), gates_cfg.get("snoozed_companies") or []
             ),
