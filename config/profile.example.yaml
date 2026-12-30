@@ -239,6 +239,17 @@ second_opinion:        # /second-opinion skill: written fit verdicts beside the 
   batch_size: 10       # jobs read per run when no number is given
   min_score: 30        # undecided matches below this aren't queued
 
+backup:                # after each scheduled sweep: one dated archive
+  # Where the archive goes: a synced folder, or any folder off this disk.
+  # "" = no backups. It holds the database, the paths under include and,
+  # with repo_history, the repo's whole git history as one bundle file.
+  dir: ""
+  keep: 7              # days of archives kept; 0 = keep all
+  include:             # paths inside the project, files or folders
+    - config
+    - data/conversations
+  repo_history: true
+
 maintenance:           # housekeeping at the end of each scheduled sweep
   # Blank the description of postings not seen on their board for this
   # many days (tracked, manual and second-opinion jobs keep theirs; a
